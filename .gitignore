@@ -1,0 +1,34 @@
+# Build outputs
+/bin/
+/dist/
+/build/
+*.exe
+*.test
+*.out
+
+# Dependencies
+node_modules/
+.venv/
+venv/
+__pycache__/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Testing
+coverage/
+coverage.out
+.pytest_cache/
+
+# IDE and operating system
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+
+# Logs
+*.log

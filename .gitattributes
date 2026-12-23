@@ -1,0 +1,36 @@
+# Default text auto-detection with LF normalization in repository
+* text=auto eol=lf
+
+# Go source, module files, and generated bindings
+*.go text eol=lf
+go.mod text eol=lf
+go.sum text eol=lf
+
+# Protocol Buffers contracts
+*.proto text eol=lf
+
+# Scripts (Bash and PowerShell)
+*.sh text eol=lf
+*.ps1 text eol=lf
+
+# Documentation and configuration
+*.md text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+*.json text eol=lf
+.gitignore text eol=lf
+.gitattributes text eol=lf
+LICENSE text eol=lf
+
+# Binary files
+*.exe binary
+*.dll binary
+*.so binary
+*.dylib binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.ico binary
+*.zip binary
+*.tar.gz binary

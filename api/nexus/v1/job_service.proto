@@ -1,0 +1,88 @@
+syntax = "proto3";
+
+package nexus.v1;
+
+option go_package = "github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1";
+
+import "google/protobuf/timestamp.proto";
+import "nexus/v1/types.proto";
+
+// JobService exposes client-facing job lifecycle operations owned authoritatively by the controller.
+//
+// Protocol invariants:
+// - Repeated SubmitJob requests with the same request_id and normalized input return the same job.
+// - Conflicting reuse of a request_id with different normalized input is rejected.
+// - Cancellation revokes unfinished task ownership.
+// - Only successfully accepted task results contribute to final aggregation.
+service JobService {
+  // SubmitJob creates a new job or returns an existing job for an identical idempotent request_id.
+  rpc SubmitJob(SubmitJobRequest) returns (SubmitJobResponse);
+
+  // GetJob retrieves the authoritative state, progress, and terminal outcome of a job.
+  rpc GetJob(GetJobRequest) returns (GetJobResponse);
+
+  // CancelJob requests cancellation of a job and revokes ownership of unfinished tasks.
+  rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+}
+
+// SubmitJobRequest submits a typed workload to the controller.
+message SubmitJobRequest {
+  // Client-supplied idempotency key. Reusing the same request_id with identical normalized
+  // parameters returns the existing job; reusing it with conflicting parameters is rejected.
+  string request_id = 1;
+
+  // Workload handler name and version (e.g., "count_primes_v1").
+  // Arbitrary shell commands, scripts, and uploaded executables are rejected.
+  string workload = 2;
+
+  // Desired task partitioning chunk size. Must be positive and within workload boundaries.
+  int64 chunk_size = 3;
+
+  // Typed workload parameters.
+  oneof params {
+    CountPrimesParams count_primes = 10;
+  }
+}
+
+// SubmitJobResponse returns the authoritative identity and initial state of the submitted job.
+message SubmitJobResponse {
+  string job_id = 1;
+  JobState state = 2;
+  google.protobuf.Timestamp created_at = 3;
+  bool deduplicated = 4;
+}
+
+// GetJobRequest identifies a job to inspect.
+message GetJobRequest {
+  string job_id = 1;
+}
+
+// GetJobResponse returns authoritative job status, progress, and terminal outcome when available.
+message GetJobResponse {
+  string job_id = 1;
+  string request_id = 2;
+  string workload = 3;
+  JobState state = 4;
+  JobProgress progress = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  google.protobuf.Timestamp completed_at = 8;
+
+  oneof outcome {
+    JobResult result = 10;
+    JobFailure failure = 11;
+  }
+}
+
+// CancelJobRequest requests cancellation of an active or pending job.
+message CancelJobRequest {
+  string job_id = 1;
+  string reason = 2;
+}
+
+// CancelJobResponse returns the resulting state after a cancellation request.
+message CancelJobResponse {
+  string job_id = 1;
+  JobState state = 2;
+  google.protobuf.Timestamp cancelled_at = 3;
+}
