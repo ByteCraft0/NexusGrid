@@ -1,0 +1,97 @@
+syntax = "proto3";
+
+package nexus.v1;
+
+option go_package = "github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1";
+
+// JobState represents the authoritative lifecycle state of a job on the controller.
+enum JobState {
+  JOB_STATE_UNSPECIFIED = 0;
+  JOB_STATE_PENDING = 1;
+  JOB_STATE_RUNNING = 2;
+  JOB_STATE_COMPLETED = 3;
+  JOB_STATE_FAILED = 4;
+  JOB_STATE_CANCELLED = 5;
+}
+
+// TaskState represents the authoritative lifecycle state of a single task within a job.
+enum TaskState {
+  TASK_STATE_UNSPECIFIED = 0;
+  TASK_STATE_PENDING = 1;
+  TASK_STATE_LEASED = 2;
+  TASK_STATE_COMPLETED = 3;
+  TASK_STATE_FAILED = 4;
+  TASK_STATE_CANCELLED = 5;
+}
+
+// AttemptState represents the authoritative lifecycle state of a specific execution attempt of a task.
+enum AttemptState {
+  ATTEMPT_STATE_UNSPECIFIED = 0;
+  ATTEMPT_STATE_ACTIVE = 1;
+  ATTEMPT_STATE_COMPLETED = 2;
+  ATTEMPT_STATE_FAILED = 3;
+  ATTEMPT_STATE_EXPIRED = 4;
+  ATTEMPT_STATE_REVOKED = 5;
+}
+
+// FailureCode classifies typed task and job failures.
+enum FailureCode {
+  FAILURE_CODE_UNSPECIFIED = 0;
+  FAILURE_CODE_INVALID_INPUT = 1;
+  FAILURE_CODE_EXECUTION_ERROR = 2;
+  FAILURE_CODE_DEADLINE_EXCEEDED = 3;
+  FAILURE_CODE_LEASE_EXPIRED = 4;
+  FAILURE_CODE_CANCELLED = 5;
+  FAILURE_CODE_WORKER_LOST = 6;
+  FAILURE_CODE_INTERNAL = 7;
+}
+
+// CountPrimesParams defines typed inclusive numerical range parameters for the count_primes_v1 workload.
+// Arbitrary shell commands, uploaded executables, scripts, and untrusted payloads are not supported.
+message CountPrimesParams {
+  int64 range_start = 1;
+  int64 range_end = 2;
+}
+
+// CountPrimesResult defines the typed prime-counting result for a task or aggregated job.
+message CountPrimesResult {
+  int64 prime_count = 1;
+}
+
+// JobProgress summarizes task-level execution counts for a job.
+message JobProgress {
+  int32 total_tasks = 1;
+  int32 pending_tasks = 2;
+  int32 leased_tasks = 3;
+  int32 completed_tasks = 4;
+  int32 failed_tasks = 5;
+  int32 cancelled_tasks = 6;
+}
+
+// TaskResult represents a successful typed execution output from a worker attempt.
+message TaskResult {
+  oneof output {
+    CountPrimesResult count_primes = 1;
+  }
+}
+
+// TaskFailure represents a typed execution failure from a worker attempt.
+message TaskFailure {
+  FailureCode code = 1;
+  string message = 2;
+  bool retryable = 3;
+}
+
+// JobResult represents the final aggregated typed output of a completed job.
+// Only successfully accepted task results contribute to final aggregation.
+message JobResult {
+  oneof output {
+    CountPrimesResult count_primes = 1;
+  }
+}
+
+// JobFailure represents the terminal failure details of a failed job.
+message JobFailure {
+  FailureCode code = 1;
+  string message = 2;
+}

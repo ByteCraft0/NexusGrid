@@ -1,0 +1,145 @@
+syntax = "proto3";
+
+package nexus.v1;
+
+option go_package = "github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1";
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "nexus/v1/types.proto";
+
+// WorkerService exposes pull-based worker coordination operations owned by the controller.
+//
+// Protocol invariants:
+// - An execution slot cannot own multiple active claims.
+// - Expired attempts cannot regain authority.
+// - Stale results cannot modify accepted results.
+// - Duplicate identical reports are idempotent.
+// - Conflicting duplicate reports are rejected.
+// - Heartbeats do not implicitly renew task leases.
+// - Cancellation revokes unfinished task ownership.
+// - Execution semantics are at-least-once with idempotent result acceptance (not exactly-once).
+service WorkerService {
+  // RegisterWorker establishes a worker session and advertises supported workloads and slot capacity.
+  rpc RegisterWorker(RegisterWorkerRequest) returns (RegisterWorkerResponse);
+
+  // Heartbeat reports worker session liveness and slot availability.
+  // Heartbeats do not implicitly renew active task leases.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+
+  // ClaimTask pulls at most one compatible task for a specific execution slot.
+  rpc ClaimTask(ClaimTaskRequest) returns (ClaimTaskResponse);
+
+  // RenewLease explicitly extends the lease of an active task attempt.
+  rpc RenewLease(RenewLeaseRequest) returns (RenewLeaseResponse);
+
+  // ReportResult submits the outcome of an active task attempt for idempotent acceptance.
+  rpc ReportResult(ReportResultRequest) returns (ReportResultResponse);
+}
+
+// RegisterWorkerRequest registers a worker instance and its capabilities with the controller.
+message RegisterWorkerRequest {
+  string worker_id = 1;
+  repeated string supported_workloads = 2;
+  int32 available_slots = 3;
+}
+
+// RegisterWorkerResponse returns the controller-assigned session and timing parameters.
+message RegisterWorkerResponse {
+  string worker_id = 1;
+  string session_id = 2;
+  google.protobuf.Duration heartbeat_interval = 3;
+  google.protobuf.Duration lease_duration = 4;
+  google.protobuf.Timestamp registered_at = 5;
+}
+
+// HeartbeatRequest reports session liveness without renewing task leases.
+message HeartbeatRequest {
+  string worker_id = 1;
+  string session_id = 2;
+  int32 available_slots = 3;
+  repeated string active_task_ids = 4;
+}
+
+// HeartbeatResponse acknowledges worker liveness and session validity.
+message HeartbeatResponse {
+  bool acknowledged = 1;
+  bool session_valid = 2;
+  google.protobuf.Timestamp server_time = 3;
+}
+
+// ClaimTaskRequest requests a compatible task for a single worker execution slot.
+message ClaimTaskRequest {
+  string worker_id = 1;
+  string session_id = 2;
+  string slot_id = 3;
+  string claim_id = 4;
+  repeated string supported_workloads = 5;
+}
+
+// ClaimTaskResponse returns either an assigned task attempt or an explicit no-work backoff.
+message ClaimTaskResponse {
+  oneof outcome {
+    TaskAssignment assignment = 1;
+    NoWork no_work = 2;
+  }
+}
+
+// TaskAssignment describes an authoritative task attempt leased to a worker execution slot.
+message TaskAssignment {
+  string task_id = 1;
+  string job_id = 2;
+  string attempt_id = 3;
+  int32 attempt_number = 4;
+  string slot_id = 5;
+  string workload = 6;
+  google.protobuf.Duration lease_duration = 7;
+  google.protobuf.Timestamp lease_expires_at = 8;
+  google.protobuf.Duration attempt_deadline = 9;
+
+  oneof params {
+    CountPrimesParams count_primes = 20;
+  }
+}
+
+// NoWork indicates no compatible pending task is currently available to claim.
+message NoWork {
+  google.protobuf.Duration retry_delay = 1;
+  string reason = 2;
+}
+
+// RenewLeaseRequest requests an explicit lease extension for an active attempt.
+message RenewLeaseRequest {
+  string worker_id = 1;
+  string session_id = 2;
+  string task_id = 3;
+  string attempt_id = 4;
+}
+
+// RenewLeaseResponse reports whether the lease extension was granted by the controller.
+message RenewLeaseResponse {
+  bool renewed = 1;
+  google.protobuf.Duration lease_duration = 2;
+  google.protobuf.Timestamp lease_expires_at = 3;
+  string rejection_reason = 4;
+}
+
+// ReportResultRequest submits either a typed task result or a typed task failure.
+message ReportResultRequest {
+  string worker_id = 1;
+  string session_id = 2;
+  string task_id = 3;
+  string attempt_id = 4;
+
+  oneof outcome {
+    TaskResult result = 10;
+    TaskFailure failure = 11;
+  }
+}
+
+// ReportResultResponse indicates whether the controller accepted, deduplicated, or rejected the report.
+message ReportResultResponse {
+  bool accepted = 1;
+  bool duplicate = 2;
+  string rejection_reason = 3;
+}

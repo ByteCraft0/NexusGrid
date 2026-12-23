@@ -1,0 +1,122 @@
+package config
+
+import (
+	"testing"
+	"time"
+)
+
+func TestDefaultControllerConfig(t *testing.T) {
+	cfg := DefaultControllerConfig()
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected default config to be valid, got: %v", err)
+	}
+
+	if cfg.ListenAddr != "127.0.0.1:9090" {
+		t.Fatalf("ListenAddr = %q, want 127.0.0.1:9090", cfg.ListenAddr)
+	}
+	if cfg.Lease.LeaseDuration != 15*time.Second {
+		t.Fatalf("LeaseDuration = %s, want 15s", cfg.Lease.LeaseDuration)
+	}
+	if cfg.Lease.RenewalInterval != 5*time.Second {
+		t.Fatalf("RenewalInterval = %s, want 5s", cfg.Lease.RenewalInterval)
+	}
+	if cfg.Lease.AttemptDeadline != 60*time.Second {
+		t.Fatalf("AttemptDeadline = %s, want 60s", cfg.Lease.AttemptDeadline)
+	}
+	if cfg.Retry.MaxAttempts != 3 {
+		t.Fatalf("MaxAttempts = %d, want 3", cfg.Retry.MaxAttempts)
+	}
+	if len(cfg.Retry.RetryDelays) != 2 || cfg.Retry.RetryDelays[0] != 1*time.Second || cfg.Retry.RetryDelays[1] != 2*time.Second {
+		t.Fatalf("RetryDelays = %v, want [1s 2s]", cfg.Retry.RetryDelays)
+	}
+}
+
+func TestLeaseConfigValidation(t *testing.T) {
+	cases := []struct {
+		name string
+		cfg  LeaseConfig
+	}{
+		{
+			name: "zero lease duration",
+			cfg:  LeaseConfig{LeaseDuration: 0, RenewalInterval: 5 * time.Second, AttemptDeadline: 60 * time.Second},
+		},
+		{
+			name: "zero renewal interval",
+			cfg:  LeaseConfig{LeaseDuration: 15 * time.Second, RenewalInterval: 0, AttemptDeadline: 60 * time.Second},
+		},
+		{
+			name: "zero attempt deadline",
+			cfg:  LeaseConfig{LeaseDuration: 15 * time.Second, RenewalInterval: 5 * time.Second, AttemptDeadline: 0},
+		},
+		{
+			name: "renewal equal to lease",
+			cfg:  LeaseConfig{LeaseDuration: 15 * time.Second, RenewalInterval: 15 * time.Second, AttemptDeadline: 60 * time.Second},
+		},
+		{
+			name: "renewal greater than lease",
+			cfg:  LeaseConfig{LeaseDuration: 15 * time.Second, RenewalInterval: 20 * time.Second, AttemptDeadline: 60 * time.Second},
+		},
+		{
+			name: "deadline shorter than lease",
+			cfg:  LeaseConfig{LeaseDuration: 15 * time.Second, RenewalInterval: 5 * time.Second, AttemptDeadline: 10 * time.Second},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.cfg.Validate(); err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+		})
+	}
+}
+
+func TestRetryPolicyValidation(t *testing.T) {
+	if err := (RetryPolicy{MaxAttempts: 1, RetryDelays: nil}).Validate(); err != nil {
+		t.Fatalf("expected MaxAttempts=1 with 0 delays to be valid, got: %v", err)
+	}
+
+	cases := []struct {
+		name   string
+		policy RetryPolicy
+	}{
+		{
+			name:   "zero max attempts",
+			policy: RetryPolicy{MaxAttempts: 0},
+		},
+		{
+			name:   "mismatched retry delay count",
+			policy: RetryPolicy{MaxAttempts: 3, RetryDelays: []time.Duration{1 * time.Second}},
+		},
+		{
+			name:   "non-positive retry delay",
+			policy: RetryPolicy{MaxAttempts: 2, RetryDelays: []time.Duration{0}},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := tc.policy.Validate(); err == nil {
+				t.Fatal("expected validation error, got nil")
+			}
+		})
+	}
+}
+
+func TestControllerConfigNetworkingBoundaries(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:9090", "192.168.1.10:9090", "invalid", "127.0.0.1:0"} {
+		cfg := DefaultControllerConfig()
+		cfg.ListenAddr = addr
+		if err := cfg.Validate(); err == nil {
+			t.Fatalf("expected ListenAddr %q to be rejected", addr)
+		}
+	}
+
+	for _, addr := range []string{"127.0.0.1:9090", "[::1]:9090", "localhost:9090"} {
+		cfg := DefaultControllerConfig()
+		cfg.ListenAddr = addr
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("expected loopback ListenAddr %q to be valid, got: %v", addr, err)
+		}
+	}
+}
