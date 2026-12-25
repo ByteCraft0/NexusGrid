@@ -29,6 +29,30 @@ const (
 
 	// DefaultNoWorkRetryDelay is the backoff delay when no compatible tasks are available.
 	DefaultNoWorkRetryDelay = 1 * time.Second
+
+	// DefaultSessionTimeout is the inactivity duration after which a worker session becomes ineligible.
+	DefaultSessionTimeout = 15 * time.Second
+
+	// DefaultCallTimeout is the default deadline applied to individual gRPC RPCs.
+	DefaultCallTimeout = 5 * time.Second
+
+	// DefaultShutdownTimeout bounds graceful controller/worker shutdown.
+	DefaultShutdownTimeout = 5 * time.Second
+
+	// DefaultMaxMessageSize bounds gRPC inbound/outbound message sizes (4 MiB).
+	DefaultMaxMessageSize = 4 * 1024 * 1024
+
+	// DefaultMaxJobs bounds concurrent/retained jobs in the volatile MemoryStore.
+	DefaultMaxJobs = 1000
+
+	// DefaultMaxTotalTasks bounds total tasks retained in the volatile MemoryStore.
+	DefaultMaxTotalTasks = 100000
+
+	// DefaultMaxWorkers bounds registered worker sessions in the registry.
+	DefaultMaxWorkers = 256
+
+	// DefaultMaxSlotsPerWorker bounds advertised execution slots per worker.
+	DefaultMaxSlotsPerWorker = 64
 )
 
 // DefaultRetryDelays returns the default backoff delays between failed attempts.
@@ -103,11 +127,19 @@ func (p RetryPolicy) Validate() error {
 	return nil
 }
 
-// ControllerConfig holds the Phase 00 controller configuration boundaries.
+// ControllerConfig holds the controller configuration boundaries.
 type ControllerConfig struct {
 	ListenAddr        string
 	HeartbeatInterval time.Duration
 	NoWorkRetryDelay  time.Duration
+	SessionTimeout    time.Duration
+	CallTimeout       time.Duration
+	ShutdownTimeout   time.Duration
+	MaxMessageSize    int
+	MaxJobs           int
+	MaxTotalTasks     int
+	MaxWorkers        int
+	MaxSlotsPerWorker int
 	Lease             LeaseConfig
 	Retry             RetryPolicy
 }
@@ -118,6 +150,14 @@ func DefaultControllerConfig() ControllerConfig {
 		ListenAddr:        DefaultListenAddr,
 		HeartbeatInterval: DefaultHeartbeatInterval,
 		NoWorkRetryDelay:  DefaultNoWorkRetryDelay,
+		SessionTimeout:    DefaultSessionTimeout,
+		CallTimeout:       DefaultCallTimeout,
+		ShutdownTimeout:   DefaultShutdownTimeout,
+		MaxMessageSize:    DefaultMaxMessageSize,
+		MaxJobs:           DefaultMaxJobs,
+		MaxTotalTasks:     DefaultMaxTotalTasks,
+		MaxWorkers:        DefaultMaxWorkers,
+		MaxSlotsPerWorker: DefaultMaxSlotsPerWorker,
 		Lease:             DefaultLeaseConfig(),
 		Retry:             DefaultRetryPolicy(),
 	}
@@ -125,7 +165,7 @@ func DefaultControllerConfig() ControllerConfig {
 
 // Validate checks networking boundaries, intervals, lease configuration, and retry policy.
 func (c ControllerConfig) Validate() error {
-	if err := validateLoopbackAddr(c.ListenAddr); err != nil {
+	if err := ValidateLoopbackAddr(c.ListenAddr); err != nil {
 		return err
 	}
 	if c.HeartbeatInterval <= 0 {
@@ -143,7 +183,8 @@ func (c ControllerConfig) Validate() error {
 	return nil
 }
 
-func validateLoopbackAddr(addr string) error {
+// ValidateLoopbackAddr ensures addr uses a valid port and a loopback host (rejecting wildcard/non-loopback).
+func ValidateLoopbackAddr(addr string) error {
 	host, portStr, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("invalid listen address %q: %w", addr, err)

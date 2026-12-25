@@ -21,6 +21,9 @@ type SlotID string
 // RequestID is a client-supplied idempotency key for job submission.
 type RequestID string
 
+// RegistrationID is a worker-supplied idempotency key for a registration attempt.
+type RegistrationID string
+
 // ClaimID is a worker-supplied idempotency key for task claiming.
 type ClaimID string
 
@@ -139,4 +142,30 @@ func (s AttemptState) IsTerminal() bool {
 		s == AttemptStateFailed ||
 		s == AttemptStateExpired ||
 		s == AttemptStateRevoked
+}
+
+// SessionStatus represents the lifecycle status of a registered worker session.
+type SessionStatus int
+
+const (
+	SessionStatusUnspecified SessionStatus = iota
+	SessionStatusActive
+	SessionStatusInactive
+	SessionStatusRevoked
+)
+
+// String returns the human-readable name of the session status.
+func (s SessionStatus) String() string {
+	switch s {
+	case SessionStatusUnspecified:
+		return "unspecified"
+	case SessionStatusActive:
+		return "active"
+	case SessionStatusInactive:
+		return "inactive"
+	case SessionStatusRevoked:
+		return "revoked"
+	default:
+		return "unknown"
+	}
 }

@@ -1,0 +1,576 @@
+package controller
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	nexusv1 "github.com/ByteCraft0/NexusGrid/api/nexus/v1"
+	"github.com/ByteCraft0/NexusGrid/internal/config"
+	"github.com/ByteCraft0/NexusGrid/internal/domain"
+	"github.com/ByteCraft0/NexusGrid/internal/store"
+	"github.com/ByteCraft0/NexusGrid/internal/workloads"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+)
+
+// Server hosts the Phase 02 gRPC controller runtime (JobService and WorkerService).
+// All controller state is authoritative in the backing DistributedStore.
+type Server struct {
+	nexusv1.UnimplementedJobServiceServer
+	nexusv1.UnimplementedWorkerServiceServer
+
+	cfg       config.ControllerConfig
+	store     store.DistributedStore
+	workloads *workloads.Registry
+	registry  *WorkerRegistry
+	scheduler *Scheduler
+
+	grpcServer *grpc.Server
+	jobSeq     atomic.Uint64
+
+	mu       sync.Mutex
+	listener net.Listener
+	serving  bool
+	stopCh   chan struct{}
+	wg       sync.WaitGroup
+}
+
+// NewServer constructs a validated gRPC controller Server.
+func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *workloads.Registry) (*Server, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidEngineConfig, err)
+	}
+	if st == nil {
+		return nil, fmt.Errorf("%w: store must not be nil", ErrInvalidEngineConfig)
+	}
+	if reg == nil {
+		return nil, fmt.Errorf("%w: workload registry must not be nil", ErrInvalidEngineConfig)
+	}
+
+	applyConfigDefaults(&cfg)
+
+	workerReg, err := NewWorkerRegistry(st, reg, cfg.SessionTimeout)
+	if err != nil {
+		return nil, err
+	}
+	sched, err := NewScheduler(st, reg, cfg.Lease, cfg.SessionTimeout, cfg.NoWorkRetryDelay)
+	if err != nil {
+		return nil, err
+	}
+
+	grpcSrv := grpc.NewServer(
+		grpc.MaxRecvMsgSize(cfg.MaxMessageSize),
+		grpc.MaxSendMsgSize(cfg.MaxMessageSize),
+	)
+
+	s := &Server{
+		cfg:        cfg,
+		store:      st,
+		workloads:  reg,
+		registry:   workerReg,
+		scheduler:  sched,
+		grpcServer: grpcSrv,
+		stopCh:     make(chan struct{}),
+	}
+
+	nexusv1.RegisterJobServiceServer(grpcSrv, s)
+	nexusv1.RegisterWorkerServiceServer(grpcSrv, s)
+	return s, nil
+}
+
+// NewDefaultServer constructs a controller Server with default MemoryStore and workload registry.
+func NewDefaultServer(cfg config.ControllerConfig) (*Server, error) {
+	applyConfigDefaults(&cfg)
+	reg, err := workloads.NewDefaultRegistry()
+	if err != nil {
+		return nil, err
+	}
+	st := store.NewMemoryStoreWithLimits(store.StoreLimits{
+		MaxJobs:           cfg.MaxJobs,
+		MaxTotalTasks:     cfg.MaxTotalTasks,
+		MaxWorkers:        cfg.MaxWorkers,
+		MaxSlotsPerWorker: cfg.MaxSlotsPerWorker,
+	})
+	return NewServer(cfg, st, reg)
+}
+
+func applyConfigDefaults(cfg *config.ControllerConfig) {
+	if cfg.SessionTimeout <= 0 {
+		cfg.SessionTimeout = config.DefaultSessionTimeout
+	}
+	if cfg.CallTimeout <= 0 {
+		cfg.CallTimeout = config.DefaultCallTimeout
+	}
+	if cfg.ShutdownTimeout <= 0 {
+		cfg.ShutdownTimeout = config.DefaultShutdownTimeout
+	}
+	if cfg.MaxMessageSize <= 0 {
+		cfg.MaxMessageSize = config.DefaultMaxMessageSize
+	}
+	if cfg.MaxJobs <= 0 {
+		cfg.MaxJobs = config.DefaultMaxJobs
+	}
+	if cfg.MaxTotalTasks <= 0 {
+		cfg.MaxTotalTasks = config.DefaultMaxTotalTasks
+	}
+	if cfg.MaxWorkers <= 0 {
+		cfg.MaxWorkers = config.DefaultMaxWorkers
+	}
+	if cfg.MaxSlotsPerWorker <= 0 {
+		cfg.MaxSlotsPerWorker = config.DefaultMaxSlotsPerWorker
+	}
+}
+
+// Start binds the configured loopback address and starts serving gRPC requests in the background.
+func (s *Server) Start() (net.Addr, error) {
+	lis, err := net.Listen("tcp", s.cfg.ListenAddr)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.StartWithListener(lis); err != nil {
+		_ = lis.Close()
+		return nil, err
+	}
+	return lis.Addr(), nil
+}
+
+// StartWithListener starts serving gRPC requests on an existing listener.
+func (s *Server) StartWithListener(lis net.Listener) error {
+	if lis == nil {
+		return fmt.Errorf("%w: listener must not be nil", ErrInvalidEngineConfig)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.serving {
+		return errors.New("controller server already running")
+	}
+	s.listener = lis
+	s.serving = true
+	s.stopCh = make(chan struct{})
+
+	s.wg.Add(2)
+	go func() {
+		defer s.wg.Done()
+		s.runSweeper()
+	}()
+	go func() {
+		defer s.wg.Done()
+		_ = s.grpcServer.Serve(lis)
+	}()
+	return nil
+}
+
+// Shutdown gracefully stops the gRPC server and background sweeper within the bounded timeout.
+func (s *Server) Shutdown(ctx context.Context) error {
+	s.mu.Lock()
+	if !s.serving {
+		s.mu.Unlock()
+		return nil
+	}
+	s.serving = false
+	close(s.stopCh)
+	s.mu.Unlock()
+
+	if ctx == nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
+		defer cancel()
+	}
+
+	done := make(chan struct{})
+	go func() {
+		s.grpcServer.GracefulStop()
+		close(done)
+	}()
+
+	var err error
+	select {
+	case <-done:
+	case <-ctx.Done():
+		s.grpcServer.Stop()
+		err = ctx.Err()
+	}
+
+	s.wg.Wait()
+	return err
+}
+
+func (s *Server) runSweeper() {
+	interval := s.cfg.Lease.RenewalInterval
+	if interval <= 0 || interval > time.Second {
+		interval = time.Second
+	}
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-s.stopCh:
+			return
+		case <-ticker.C:
+			s.store.ExpireLeasesAndSessions(s.cfg.SessionTimeout)
+		}
+	}
+}
+
+// Addr returns the bound listener address, or empty string if not started.
+func (s *Server) Addr() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.listener == nil {
+		return ""
+	}
+	return s.listener.Addr().String()
+}
+
+// SubmitJob creates a new job atomically or returns the existing job for an identical request_id.
+func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (*nexusv1.SubmitJobResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	if req.GetRequestId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "request_id must not be empty")
+	}
+	if req.GetWorkload() == "" {
+		return nil, status.Error(codes.InvalidArgument, "workload must not be empty")
+	}
+
+	workloadID := domain.WorkloadID(req.GetWorkload())
+	handler, err := s.workloads.Lookup(workloadID)
+	if err != nil {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	cpParams := req.GetCountPrimes()
+	if cpParams == nil {
+		return nil, status.Error(codes.InvalidArgument, "count_primes params are required")
+	}
+
+	spec := workloads.CountPrimesSpec{
+		RangeStart: cpParams.GetRangeStart(),
+		RangeEnd:   cpParams.GetRangeEnd(),
+		ChunkSize:  req.GetChunkSize(),
+	}
+	if err := handler.ValidateInput(spec); err != nil {
+		if errors.Is(err, workloads.ErrResourceLimitExceeded) {
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	jobID := domain.JobID(fmt.Sprintf("job-%06d", s.jobSeq.Add(1)))
+	partitioned, err := handler.Partition(jobID, spec)
+	if err != nil {
+		if errors.Is(err, workloads.ErrResourceLimitExceeded) {
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		}
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
+
+	tasks := make([]*domain.Task, 0, len(partitioned))
+	for _, pt := range partitioned {
+		tasks = append(tasks, &domain.Task{
+			ID:       pt.ID,
+			JobID:    jobID,
+			Ordinal:  pt.Ordinal,
+			Workload: handler.ID(),
+			Input:    pt.Input,
+			State:    domain.TaskStatePending,
+		})
+	}
+
+	job := &domain.Job{
+		ID:              jobID,
+		RequestID:       domain.RequestID(req.GetRequestId()),
+		Workload:        handler.ID(),
+		WorkloadVersion: handler.Version(),
+		Input:           spec,
+		State:           domain.JobStatePending,
+	}
+
+	fingerprint := fmt.Sprintf("%s|start=%d|end=%d|chunk=%d", handler.ID(), spec.RangeStart, spec.RangeEnd, spec.ChunkSize)
+	storedJob, deduplicated, err := s.store.SubmitJob(store.SubmitJobParams{
+		RequestID:   domain.RequestID(req.GetRequestId()),
+		Fingerprint: fingerprint,
+		Job:         job,
+		Tasks:       tasks,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrConflictingRequest):
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		case errors.Is(err, store.ErrResourceLimitExceeded):
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+
+	return &nexusv1.SubmitJobResponse{
+		JobId:        string(storedJob.ID),
+		State:        toProtoJobState(storedJob.State),
+		CreatedAt:    timestamppb.New(storedJob.CreatedAt),
+		Deduplicated: deduplicated,
+	}, nil
+}
+
+// GetJob returns authoritative job status, progress, and terminal outcome.
+func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexusv1.GetJobResponse, error) {
+	if req == nil || req.GetJobId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "job_id must not be empty")
+	}
+	job, err := s.store.GetJob(domain.JobID(req.GetJobId()))
+	if err != nil {
+		if errors.Is(err, store.ErrJobNotFound) {
+			return nil, status.Error(codes.NotFound, err.Error())
+		}
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	resp, err := toProtoGetJobResponse(job)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return resp, nil
+}
+
+// CancelJob atomically cancels a job and revokes unfinished task ownership.
+func (s *Server) CancelJob(ctx context.Context, req *nexusv1.CancelJobRequest) (*nexusv1.CancelJobResponse, error) {
+	if req == nil || req.GetJobId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "job_id must not be empty")
+	}
+	job, err := s.store.CancelJob(domain.JobID(req.GetJobId()), req.GetReason())
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrJobNotFound):
+			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, domain.ErrInvalidStateTransition):
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+	cancelledAt := job.UpdatedAt
+	if job.CompletedAt != nil {
+		cancelledAt = *job.CompletedAt
+	}
+	return &nexusv1.CancelJobResponse{
+		JobId:       string(job.ID),
+		State:       toProtoJobState(job.State),
+		CancelledAt: timestamppb.New(cancelledAt),
+	}, nil
+}
+
+// RegisterWorker registers a worker instance and establishes an authoritative session.
+func (s *Server) RegisterWorker(ctx context.Context, req *nexusv1.RegisterWorkerRequest) (*nexusv1.RegisterWorkerResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	supported := make([]domain.WorkloadID, len(req.GetSupportedWorkloads()))
+	for i, w := range req.GetSupportedWorkloads() {
+		supported[i] = domain.WorkloadID(w)
+	}
+
+	sess, deduplicated, err := s.registry.Register(
+		domain.WorkerID(req.GetWorkerId()),
+		domain.RegistrationID(req.GetRegistrationId()),
+		supported,
+		req.GetAvailableSlots(),
+	)
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidWorkerRegistration), errors.Is(err, store.ErrInvalidStoreInput):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, store.ErrConflictingRegistration), errors.Is(err, store.ErrSessionInactive), errors.Is(err, store.ErrSessionActive):
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		case errors.Is(err, store.ErrResourceLimitExceeded):
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+
+	return &nexusv1.RegisterWorkerResponse{
+		WorkerId:          string(sess.WorkerID),
+		SessionId:         string(sess.SessionID),
+		HeartbeatInterval: durationpb.New(s.cfg.HeartbeatInterval),
+		LeaseDuration:     durationpb.New(s.cfg.Lease.LeaseDuration),
+		RegisteredAt:      timestamppb.New(sess.RegisteredAt),
+		Deduplicated:      deduplicated,
+	}, nil
+}
+
+// Heartbeat updates worker liveness without renewing task leases.
+func (s *Server) Heartbeat(ctx context.Context, req *nexusv1.HeartbeatRequest) (*nexusv1.HeartbeatResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	serverTime, err := s.registry.Heartbeat(domain.WorkerID(req.GetWorkerId()), domain.SessionID(req.GetSessionId()), req.GetAvailableSlots())
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidWorkerRegistration), errors.Is(err, store.ErrInvalidStoreInput):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, store.ErrWorkerNotFound):
+			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, store.ErrSessionInactive):
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+
+	return &nexusv1.HeartbeatResponse{
+		Acknowledged: true,
+		SessionValid: true,
+		ServerTime:   timestamppb.New(serverTime),
+	}, nil
+}
+
+// ClaimTask pulls at most one compatible pending task for a worker execution slot.
+func (s *Server) ClaimTask(ctx context.Context, req *nexusv1.ClaimTaskRequest) (*nexusv1.ClaimTaskResponse, error) {
+	if req == nil {
+		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
+	}
+	supported := make([]domain.WorkloadID, len(req.GetSupportedWorkloads()))
+	for i, w := range req.GetSupportedWorkloads() {
+		supported[i] = domain.WorkloadID(w)
+	}
+
+	outcome, err := s.scheduler.Claim(ClaimRequest{
+		WorkerID:           domain.WorkerID(req.GetWorkerId()),
+		SessionID:          domain.SessionID(req.GetSessionId()),
+		SlotID:             domain.SlotID(req.GetSlotId()),
+		ClaimID:            domain.ClaimID(req.GetClaimId()),
+		SupportedWorkloads: supported,
+	})
+	if err != nil {
+		switch {
+		case errors.Is(err, ErrInvalidClaimRequest), errors.Is(err, store.ErrInvalidStoreInput):
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		case errors.Is(err, store.ErrWorkerNotFound):
+			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, store.ErrSessionInactive),
+			errors.Is(err, store.ErrSlotOccupied),
+			errors.Is(err, store.ErrNoAvailableSlots),
+			errors.Is(err, store.ErrConflictingClaim),
+			errors.Is(err, store.ErrClaimRevokedOrExpired):
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		default:
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+	}
+
+	if outcome.NoWork {
+		return &nexusv1.ClaimTaskResponse{
+			Outcome: &nexusv1.ClaimTaskResponse_NoWork{
+				NoWork: &nexusv1.NoWork{
+					RetryDelay: durationpb.New(s.scheduler.NoWorkRetryDelay()),
+					Reason:     "no compatible pending tasks",
+				},
+			},
+		}, nil
+	}
+
+	assignment, err := toProtoTaskAssignment(outcome.Task, outcome.Attempt, s.cfg.Lease.LeaseDuration, s.cfg.Lease.AttemptDeadline)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+	return &nexusv1.ClaimTaskResponse{
+		Outcome: &nexusv1.ClaimTaskResponse_Assignment{
+			Assignment: assignment,
+		},
+	}, nil
+}
+
+// RenewLease explicitly extends an active attempt's lease up to its hard execution deadline.
+func (s *Server) RenewLease(ctx context.Context, req *nexusv1.RenewLeaseRequest) (*nexusv1.RenewLeaseResponse, error) {
+	if req == nil || req.GetWorkerId() == "" || req.GetSessionId() == "" || req.GetTaskId() == "" || req.GetAttemptId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "worker_id, session_id, task_id, and attempt_id must not be empty")
+	}
+
+	att, err := s.store.RenewLease(
+		domain.WorkerID(req.GetWorkerId()),
+		domain.SessionID(req.GetSessionId()),
+		domain.TaskID(req.GetTaskId()),
+		domain.AttemptID(req.GetAttemptId()),
+		s.cfg.Lease.LeaseDuration,
+		s.cfg.SessionTimeout,
+	)
+	if err != nil {
+		return &nexusv1.RenewLeaseResponse{
+			Renewed:         false,
+			RejectionReason: err.Error(),
+		}, nil
+	}
+
+	return &nexusv1.RenewLeaseResponse{
+		Renewed:        true,
+		LeaseDuration:  durationpb.New(s.cfg.Lease.LeaseDuration),
+		LeaseExpiresAt: timestamppb.New(att.LeaseExpiresAt),
+	}, nil
+}
+
+// ReportResult validates ownership, records typed task outcomes, and aggregates completed jobs.
+func (s *Server) ReportResult(ctx context.Context, req *nexusv1.ReportResultRequest) (*nexusv1.ReportResultResponse, error) {
+	if req == nil || req.GetWorkerId() == "" || req.GetSessionId() == "" || req.GetTaskId() == "" || req.GetAttemptId() == "" {
+		return nil, status.Error(codes.InvalidArgument, "worker_id, session_id, task_id, and attempt_id must not be empty")
+	}
+
+	var taskResult domain.TaskResult
+	var taskFailure *domain.Failure
+
+	switch out := req.GetOutcome().(type) {
+	case *nexusv1.ReportResultRequest_Result:
+		if out.Result == nil || out.Result.GetCountPrimes() == nil {
+			return nil, status.Error(codes.InvalidArgument, "typed result payload is required")
+		}
+		taskResult = workloads.CountPrimesResult{
+			PrimeCount: out.Result.GetCountPrimes().GetPrimeCount(),
+		}
+	case *nexusv1.ReportResultRequest_Failure:
+		if out.Failure == nil {
+			return nil, status.Error(codes.InvalidArgument, "typed failure payload is required")
+		}
+		taskFailure = &domain.Failure{
+			Code:      fromProtoFailureCode(out.Failure.GetCode()),
+			Message:   out.Failure.GetMessage(),
+			Retryable: out.Failure.GetRetryable(),
+		}
+	default:
+		return nil, status.Error(codes.InvalidArgument, "result or failure outcome is required")
+	}
+
+	handler, err := s.workloads.Lookup(workloads.CountPrimesV1)
+	if err != nil {
+		return nil, status.Error(codes.Internal, err.Error())
+	}
+
+	dup, err := s.store.ReportResult(store.ReportResultParams{
+		WorkerID:       domain.WorkerID(req.GetWorkerId()),
+		SessionID:      domain.SessionID(req.GetSessionId()),
+		TaskID:         domain.TaskID(req.GetTaskId()),
+		AttemptID:      domain.AttemptID(req.GetAttemptId()),
+		Result:         taskResult,
+		Failure:        taskFailure,
+		ValidateResult: handler.ValidateResult,
+		Aggregate:      handler.Aggregate,
+	})
+	if err != nil {
+		return &nexusv1.ReportResultResponse{
+			Accepted:        false,
+			RejectionReason: err.Error(),
+		}, nil
+	}
+
+	return &nexusv1.ReportResultResponse{
+		Accepted:  true,
+		Duplicate: dup,
+	}, nil
+}

@@ -2,15 +2,22 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"time"
 
+	nexusv1 "github.com/ByteCraft0/NexusGrid/api/nexus/v1"
 	"github.com/ByteCraft0/NexusGrid/internal/buildinfo"
+	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/controller"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
 	"github.com/ByteCraft0/NexusGrid/internal/workloads"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 )
 
 func main() {
@@ -18,8 +25,17 @@ func main() {
 }
 
 func runNexus(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	if len(args) > 0 && args[0] == "run-local" {
-		return runLocalCommand(ctx, args[1:], stdout, stderr)
+	if len(args) > 0 {
+		switch args[0] {
+		case "run-local":
+			return runLocalCommand(ctx, args[1:], stdout, stderr)
+		case "submit":
+			return runSubmitCommand(ctx, args[1:], stdout, stderr)
+		case "get":
+			return runGetCommand(ctx, args[1:], stdout, stderr)
+		case "cancel":
+			return runCancelCommand(ctx, args[1:], stdout, stderr)
+		}
 	}
 
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
@@ -28,6 +44,9 @@ func runNexus(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stdout, "  nexus --version")
 		fmt.Fprintln(stdout, "  nexus --help")
 		fmt.Fprintln(stdout, "  nexus run-local --workload <id> --start <int64> --end <int64> --chunk-size <int64>")
+		fmt.Fprintln(stdout, "  nexus submit --controller <addr> --workload <id> --start <int64> --end <int64> --chunk-size <int64> [--wait]")
+		fmt.Fprintln(stdout, "  nexus get --controller <addr> --job-id <id> [--wait]")
+		fmt.Fprintln(stdout, "  nexus cancel --controller <addr> --job-id <id> [--reason <text>]")
 		return 0
 	}
 
@@ -116,4 +135,285 @@ func runLocalWithEngine(ctx context.Context, args []string, stdout, stderr io.Wr
 	fmt.Fprintf(stdout, "Final Aggregated Result: %d\n", jobResult.PrimeCount)
 	fmt.Fprintf(stdout, "Final Job Status: %s\n", job.State)
 	return 0
+}
+
+func runSubmitCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("submit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		controllerAddr string
+		requestID      string
+		workloadFlag   string
+		startFlag      int64
+		endFlag        int64
+		chunkSizeFlag  int64
+		waitFlag       bool
+		waitTimeout    time.Duration
+	)
+
+	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Loopback controller gRPC address")
+	fs.StringVar(&requestID, "request-id", "", "Optional idempotency request key (auto-generated if omitted)")
+	fs.StringVar(&workloadFlag, "workload", string(workloads.CountPrimesV1), "Approved typed workload identifier")
+	fs.Int64Var(&startFlag, "start", 0, "Inclusive range start (>= 1)")
+	fs.Int64Var(&endFlag, "end", 0, "Inclusive range end (>= start)")
+	fs.Int64Var(&chunkSizeFlag, "chunk-size", 0, "Task partition chunk size (> 0)")
+	fs.BoolVar(&waitFlag, "wait", false, "Wait for job completion up to --wait-timeout")
+	fs.DurationVar(&waitTimeout, "wait-timeout", 60*time.Second, "Maximum duration to wait when --wait is set")
+
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "submit: unexpected positional arguments: %v\n", fs.Args())
+		return 2
+	}
+	if err := config.ValidateLoopbackAddr(controllerAddr); err != nil {
+		fmt.Fprintf(stderr, "submit: invalid controller address: %v\n", err)
+		return 2
+	}
+
+	workloadID := domain.WorkloadID(workloadFlag)
+	if err := workloads.ValidateWorkload(workloadID); err != nil {
+		fmt.Fprintf(stderr, "submit: invalid workload: %v\n", err)
+		return 2
+	}
+	spec := workloads.CountPrimesSpec{
+		RangeStart: startFlag,
+		RangeEnd:   endFlag,
+		ChunkSize:  chunkSizeFlag,
+	}
+	if err := spec.Validate(); err != nil {
+		fmt.Fprintf(stderr, "submit: invalid parameters: %v\n", err)
+		return 2
+	}
+
+	if requestID == "" {
+		requestID = generateRequestID()
+	}
+
+	client, conn, err := dialJobService(controllerAddr)
+	if err != nil {
+		fmt.Fprintf(stderr, "submit: failed to connect to controller: %v\n", err)
+		return 1
+	}
+	defer conn.Close()
+
+	callCtx, cancel := context.WithTimeout(ctx, config.DefaultCallTimeout)
+	resp, err := client.SubmitJob(callCtx, &nexusv1.SubmitJobRequest{
+		RequestId: requestID,
+		Workload:  string(workloadID),
+		ChunkSize: chunkSizeFlag,
+		Params: &nexusv1.SubmitJobRequest_CountPrimes{
+			CountPrimes: &nexusv1.CountPrimesParams{
+				RangeStart: startFlag,
+				RangeEnd:   endFlag,
+			},
+		},
+	})
+	cancel()
+	if err != nil {
+		fmt.Fprintf(stderr, "submit: RPC failed: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Job ID: %s\n", resp.GetJobId())
+	fmt.Fprintf(stdout, "Request ID: %s\n", requestID)
+	fmt.Fprintf(stdout, "Workload: %s\n", workloadID)
+	fmt.Fprintf(stdout, "State: %s\n", resp.GetState())
+	if resp.GetDeduplicated() {
+		fmt.Fprintln(stdout, "Deduplicated: true")
+	}
+
+	if !waitFlag {
+		return 0
+	}
+
+	return waitAndPrintJob(ctx, client, resp.GetJobId(), waitTimeout, stdout, stderr)
+}
+
+func runGetCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("get", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		controllerAddr string
+		jobID          string
+		waitFlag       bool
+		waitTimeout    time.Duration
+	)
+	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Loopback controller gRPC address")
+	fs.StringVar(&jobID, "job-id", "", "Job ID to inspect")
+	fs.BoolVar(&waitFlag, "wait", false, "Wait for job completion up to --wait-timeout")
+	fs.DurationVar(&waitTimeout, "wait-timeout", 60*time.Second, "Maximum duration to wait when --wait is set")
+
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 || jobID == "" {
+		fmt.Fprintln(stderr, "get: --job-id is required")
+		return 2
+	}
+	if err := config.ValidateLoopbackAddr(controllerAddr); err != nil {
+		fmt.Fprintf(stderr, "get: invalid controller address: %v\n", err)
+		return 2
+	}
+
+	client, conn, err := dialJobService(controllerAddr)
+	if err != nil {
+		fmt.Fprintf(stderr, "get: failed to connect to controller: %v\n", err)
+		return 1
+	}
+	defer conn.Close()
+
+	if waitFlag {
+		return waitAndPrintJob(ctx, client, jobID, waitTimeout, stdout, stderr)
+	}
+
+	callCtx, cancel := context.WithTimeout(ctx, config.DefaultCallTimeout)
+	resp, err := client.GetJob(callCtx, &nexusv1.GetJobRequest{JobId: jobID})
+	cancel()
+	if err != nil {
+		fmt.Fprintf(stderr, "get: RPC failed: %v\n", err)
+		return 1
+	}
+	printGetJobResponse(stdout, resp)
+	return 0
+}
+
+func runCancelCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("cancel", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+
+	var (
+		controllerAddr string
+		jobID          string
+		reason         string
+	)
+	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Loopback controller gRPC address")
+	fs.StringVar(&jobID, "job-id", "", "Job ID to cancel")
+	fs.StringVar(&reason, "reason", "cancelled via nexus CLI", "Cancellation reason")
+
+	if err := fs.Parse(args); err != nil {
+		if err == flag.ErrHelp {
+			return 0
+		}
+		return 2
+	}
+	if fs.NArg() > 0 || jobID == "" {
+		fmt.Fprintln(stderr, "cancel: --job-id is required")
+		return 2
+	}
+	if err := config.ValidateLoopbackAddr(controllerAddr); err != nil {
+		fmt.Fprintf(stderr, "cancel: invalid controller address: %v\n", err)
+		return 2
+	}
+
+	client, conn, err := dialJobService(controllerAddr)
+	if err != nil {
+		fmt.Fprintf(stderr, "cancel: failed to connect to controller: %v\n", err)
+		return 1
+	}
+	defer conn.Close()
+
+	callCtx, cancel := context.WithTimeout(ctx, config.DefaultCallTimeout)
+	resp, err := client.CancelJob(callCtx, &nexusv1.CancelJobRequest{
+		JobId:  jobID,
+		Reason: reason,
+	})
+	cancel()
+	if err != nil {
+		fmt.Fprintf(stderr, "cancel: RPC failed: %v\n", err)
+		return 1
+	}
+
+	fmt.Fprintf(stdout, "Job ID: %s\n", resp.GetJobId())
+	fmt.Fprintf(stdout, "State: %s\n", resp.GetState())
+	return 0
+}
+
+func waitAndPrintJob(ctx context.Context, client nexusv1.JobServiceClient, jobID string, timeout time.Duration, stdout, stderr io.Writer) int {
+	if timeout <= 0 {
+		timeout = 60 * time.Second
+	}
+	deadline := time.Now().Add(timeout)
+	for {
+		callCtx, cancel := context.WithTimeout(ctx, config.DefaultCallTimeout)
+		resp, err := client.GetJob(callCtx, &nexusv1.GetJobRequest{JobId: jobID})
+		cancel()
+		if err != nil {
+			fmt.Fprintf(stderr, "get: RPC failed: %v\n", err)
+			return 1
+		}
+
+		state := resp.GetState()
+		if state == nexusv1.JobState_JOB_STATE_COMPLETED ||
+			state == nexusv1.JobState_JOB_STATE_FAILED ||
+			state == nexusv1.JobState_JOB_STATE_CANCELLED {
+			printGetJobResponse(stdout, resp)
+			if state == nexusv1.JobState_JOB_STATE_FAILED || state == nexusv1.JobState_JOB_STATE_CANCELLED {
+				return 1
+			}
+			return 0
+		}
+
+		if time.Now().After(deadline) {
+			printGetJobResponse(stdout, resp)
+			fmt.Fprintf(stderr, "timed out waiting for job %s after %s\n", jobID, timeout)
+			return 1
+		}
+
+		timer := time.NewTimer(200 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return 1
+		case <-timer.C:
+		}
+	}
+}
+
+func printGetJobResponse(stdout io.Writer, resp *nexusv1.GetJobResponse) {
+	fmt.Fprintf(stdout, "Job ID: %s\n", resp.GetJobId())
+	fmt.Fprintf(stdout, "Workload: %s\n", resp.GetWorkload())
+	fmt.Fprintf(stdout, "State: %s\n", resp.GetState())
+	if p := resp.GetProgress(); p != nil {
+		fmt.Fprintf(stdout, "Progress: total=%d pending=%d leased=%d completed=%d failed=%d cancelled=%d\n",
+			p.GetTotalTasks(), p.GetPendingTasks(), p.GetLeasedTasks(),
+			p.GetCompletedTasks(), p.GetFailedTasks(), p.GetCancelledTasks())
+	}
+	if res := resp.GetResult(); res != nil && res.GetCountPrimes() != nil {
+		fmt.Fprintf(stdout, "Final Aggregated Result: %d\n", res.GetCountPrimes().GetPrimeCount())
+	}
+	if fail := resp.GetFailure(); fail != nil {
+		fmt.Fprintf(stdout, "Failure: [%s] %s\n", fail.GetCode(), fail.GetMessage())
+	}
+}
+
+func dialJobService(addr string) (nexusv1.JobServiceClient, *grpc.ClientConn, error) {
+	conn, err := grpc.NewClient(addr,
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithDefaultCallOptions(
+			grpc.MaxCallRecvMsgSize(config.DefaultMaxMessageSize),
+			grpc.MaxCallSendMsgSize(config.DefaultMaxMessageSize),
+		),
+	)
+	if err != nil {
+		return nil, nil, err
+	}
+	return nexusv1.NewJobServiceClient(conn), conn, nil
+}
+
+func generateRequestID() string {
+	var b [8]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("req-%d", time.Now().UnixNano())
+	}
+	return "req-" + hex.EncodeToString(b[:])
 }

@@ -101,6 +101,7 @@ type JobResult interface {
 // Job represents an executable unit of work owned by the engine.
 type Job struct {
 	ID              JobID
+	RequestID       RequestID
 	Workload        WorkloadID
 	WorkloadVersion string
 	Input           WorkloadInput
@@ -110,6 +111,7 @@ type Job struct {
 	Result          JobResult
 	Failure         *Failure
 	CreatedAt       time.Time
+	UpdatedAt       time.Time
 	CompletedAt     *time.Time
 }
 
@@ -238,4 +240,70 @@ func ValidateAttemptTransition(from, to AttemptState) error {
 		return fmt.Errorf("%w: attempt cannot transition from %s to %s", ErrInvalidStateTransition, from, to)
 	}
 	return nil
+}
+
+// Attempt represents an authoritative distributed execution attempt of a task.
+type Attempt struct {
+	ID             AttemptID
+	JobID          JobID
+	TaskID         TaskID
+	AttemptNumber  int32
+	WorkerID       WorkerID
+	SessionID      SessionID
+	SlotID         SlotID
+	ClaimID        ClaimID
+	State          AttemptState
+	LeaseExpiresAt time.Time
+	HardDeadline   time.Time
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	CompletedAt    *time.Time
+	Failure        *Failure
+}
+
+// Clone returns a defensive copy of the attempt.
+func (a *Attempt) Clone() *Attempt {
+	if a == nil {
+		return nil
+	}
+	cp := *a
+	cp.Failure = a.Failure.Clone()
+	if a.CompletedAt != nil {
+		ts := *a.CompletedAt
+		cp.CompletedAt = &ts
+	}
+	return &cp
+}
+
+// WorkerSession represents a controller-tracked worker registration and session state.
+type WorkerSession struct {
+	WorkerID           WorkerID
+	SessionID          SessionID
+	SupportedWorkloads []WorkloadID
+	TotalSlots         int32
+	OccupiedSlots      int32
+	Status             SessionStatus
+	RegisteredAt       time.Time
+	LastHeartbeatAt    time.Time
+}
+
+// Clone returns a defensive copy of the worker session.
+func (w *WorkerSession) Clone() *WorkerSession {
+	if w == nil {
+		return nil
+	}
+	cp := *w
+	if w.SupportedWorkloads != nil {
+		cp.SupportedWorkloads = make([]WorkloadID, len(w.SupportedWorkloads))
+		copy(cp.SupportedWorkloads, w.SupportedWorkloads)
+	}
+	return &cp
+}
+
+// AvailableSlots returns the number of unoccupied execution slots for this session.
+func (w *WorkerSession) AvailableSlots() int32 {
+	if w == nil || w.TotalSlots <= w.OccupiedSlots {
+		return 0
+	}
+	return w.TotalSlots - w.OccupiedSlots
 }
