@@ -66,6 +66,8 @@ message JobProgress {
   int32 completed_tasks = 4;
   int32 failed_tasks = 5;
   int32 cancelled_tasks = 6;
+  int32 retrying_tasks = 7;
+  int32 total_attempts = 8;
 }
 
 // TaskResult represents a successful typed execution output from a worker attempt.

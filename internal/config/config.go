@@ -24,6 +24,12 @@ const (
 	// DefaultMaxAttempts is the maximum number of execution attempts per task.
 	DefaultMaxAttempts = 3
 
+	// MaxAllowedAttempts caps configurable retry attempts to prevent unbounded retries.
+	MaxAllowedAttempts = 10
+
+	// MaxRetryDelay caps any single retry backoff duration to prevent overflow and unbounded waits.
+	MaxRetryDelay = 1 * time.Hour
+
 	// DefaultHeartbeatInterval is the worker session heartbeat interval.
 	DefaultHeartbeatInterval = 5 * time.Second
 
@@ -110,10 +116,13 @@ func DefaultRetryPolicy() RetryPolicy {
 	}
 }
 
-// Validate ensures attempt limits and retry delays are consistent and positive.
+// Validate ensures attempt limits and retry delays are consistent, bounded, and positive.
 func (p RetryPolicy) Validate() error {
 	if p.MaxAttempts < 1 {
 		return errors.New("max attempts must be at least 1")
+	}
+	if p.MaxAttempts > MaxAllowedAttempts {
+		return fmt.Errorf("max attempts (%d) must not exceed %d", p.MaxAttempts, MaxAllowedAttempts)
 	}
 	expectedDelays := p.MaxAttempts - 1
 	if len(p.RetryDelays) != expectedDelays {
@@ -123,8 +132,39 @@ func (p RetryPolicy) Validate() error {
 		if d <= 0 {
 			return fmt.Errorf("retry delay[%d] (%s) must be positive", i, d)
 		}
+		if d > MaxRetryDelay {
+			return fmt.Errorf("retry delay[%d] (%s) must not exceed %s", i, d, MaxRetryDelay)
+		}
 	}
 	return nil
+}
+
+// DelayForAttempt returns the deterministic backoff delay after failedAttemptNumber (1-based).
+// It returns (0, false) if the attempt budget is exhausted.
+func (p RetryPolicy) DelayForAttempt(failedAttemptNumber int32) (time.Duration, bool) {
+	if failedAttemptNumber < 1 || int(failedAttemptNumber) >= p.MaxAttempts {
+		return 0, false
+	}
+	idx := int(failedAttemptNumber - 1)
+	if idx < 0 || idx >= len(p.RetryDelays) {
+		return 0, false
+	}
+	return p.RetryDelays[idx], true
+}
+
+// NextRetryAt computes the authoritative retry-ready timestamp from now for a failed attempt.
+// Returns (zero, false) if the attempt budget is exhausted.
+func (p RetryPolicy) NextRetryAt(now time.Time, failedAttemptNumber int32) (time.Time, bool) {
+	delay, ok := p.DelayForAttempt(failedAttemptNumber)
+	if !ok {
+		return time.Time{}, false
+	}
+	utcNow := now.UTC()
+	next := utcNow.Add(delay)
+	if next.Before(utcNow) {
+		return time.Time{}, false
+	}
+	return next, true
 }
 
 // ControllerConfig holds the controller configuration boundaries.

@@ -71,6 +71,8 @@ type JobProgress struct {
 	CompletedTasks int32
 	FailedTasks    int32
 	CancelledTasks int32
+	RetryingTasks  int32
+	TotalAttempts  int32
 }
 
 // WorkloadInput represents validated, typed input parameters for a job.
@@ -148,6 +150,10 @@ type Task struct {
 	Input            TaskInput
 	State            TaskState
 	CurrentAttemptID AttemptID
+	AttemptCount     int32
+	AttemptHistory   []AttemptID
+	RetryReadyAt     *time.Time
+	LastFailure      *Failure
 	Result           TaskResult
 	Failure          *Failure
 	CreatedAt        time.Time
@@ -163,6 +169,15 @@ func (t *Task) Clone() *Task {
 	if t.Input != nil {
 		cp.Input = t.Input.Clone()
 	}
+	if t.AttemptHistory != nil {
+		cp.AttemptHistory = make([]AttemptID, len(t.AttemptHistory))
+		copy(cp.AttemptHistory, t.AttemptHistory)
+	}
+	if t.RetryReadyAt != nil {
+		ts := *t.RetryReadyAt
+		cp.RetryReadyAt = &ts
+	}
+	cp.LastFailure = t.LastFailure.Clone()
 	if t.Result != nil {
 		cp.Result = t.Result.Clone()
 	}
@@ -206,7 +221,7 @@ func CanTransitionTask(from, to TaskState) bool {
 	case TaskStatePending:
 		return to == TaskStateLeased || to == TaskStateFailed || to == TaskStateCancelled
 	case TaskStateLeased:
-		return to == TaskStateCompleted || to == TaskStateFailed || to == TaskStateCancelled
+		return to == TaskStatePending || to == TaskStateCompleted || to == TaskStateFailed || to == TaskStateCancelled
 	default:
 		return false
 	}
@@ -244,21 +259,23 @@ func ValidateAttemptTransition(from, to AttemptState) error {
 
 // Attempt represents an authoritative distributed execution attempt of a task.
 type Attempt struct {
-	ID             AttemptID
-	JobID          JobID
-	TaskID         TaskID
-	AttemptNumber  int32
-	WorkerID       WorkerID
-	SessionID      SessionID
-	SlotID         SlotID
-	ClaimID        ClaimID
-	State          AttemptState
-	LeaseExpiresAt time.Time
-	HardDeadline   time.Time
-	CreatedAt      time.Time
-	UpdatedAt      time.Time
-	CompletedAt    *time.Time
-	Failure        *Failure
+	ID              AttemptID
+	JobID           JobID
+	TaskID          TaskID
+	AttemptNumber   int32
+	WorkerID        WorkerID
+	SessionID       SessionID
+	SlotID          SlotID
+	ClaimID         ClaimID
+	State           AttemptState
+	LeaseExpiresAt  time.Time
+	HardDeadline    time.Time
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	CompletedAt     *time.Time
+	Result          TaskResult
+	Failure         *Failure
+	ReportedFailure *Failure
 }
 
 // Clone returns a defensive copy of the attempt.
@@ -267,7 +284,11 @@ func (a *Attempt) Clone() *Attempt {
 		return nil
 	}
 	cp := *a
+	if a.Result != nil {
+		cp.Result = a.Result.Clone()
+	}
 	cp.Failure = a.Failure.Clone()
+	cp.ReportedFailure = a.ReportedFailure.Clone()
 	if a.CompletedAt != nil {
 		ts := *a.CompletedAt
 		cp.CompletedAt = &ts

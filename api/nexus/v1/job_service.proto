@@ -55,6 +55,9 @@ message SubmitJobResponse {
 // GetJobRequest identifies a job to inspect.
 message GetJobRequest {
   string job_id = 1;
+  bool summary_only = 2;
+  int32 task_offset = 3;
+  int32 max_tasks = 4;
 }
 
 // GetJobResponse returns authoritative job status, progress, and terminal outcome when available.
@@ -72,6 +75,22 @@ message GetJobResponse {
     JobResult result = 10;
     JobFailure failure = 11;
   }
+
+  repeated TaskStatus tasks = 12;
+  bool tasks_truncated = 13;
+  int32 next_task_offset = 14;
+}
+
+// TaskStatus exposes recovery-aware per-task execution and retry metadata.
+message TaskStatus {
+  string task_id = 1;
+  TaskState state = 2;
+  int32 attempt_count = 3;
+  string current_attempt_id = 4;
+  string worker_id = 5;
+  string session_id = 6;
+  google.protobuf.Timestamp retry_ready_at = 7;
+  TaskFailure last_failure = 8;
 }
 
 // CancelJobRequest requests cancellation of an active or pending job.

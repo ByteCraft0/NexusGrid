@@ -11,6 +11,16 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
+func truncateStatusMessage(msg string, maxBytes int) string {
+	if maxBytes <= 0 || len(msg) <= maxBytes {
+		return msg
+	}
+	if maxBytes <= 3 {
+		return msg[:maxBytes]
+	}
+	return msg[:maxBytes-3] + "..."
+}
+
 func toProtoJobState(s domain.JobState) nexusv1.JobState {
 	switch s {
 	case domain.JobStatePending:
@@ -25,6 +35,23 @@ func toProtoJobState(s domain.JobState) nexusv1.JobState {
 		return nexusv1.JobState_JOB_STATE_CANCELLED
 	default:
 		return nexusv1.JobState_JOB_STATE_UNSPECIFIED
+	}
+}
+
+func toProtoTaskState(s domain.TaskState) nexusv1.TaskState {
+	switch s {
+	case domain.TaskStatePending:
+		return nexusv1.TaskState_TASK_STATE_PENDING
+	case domain.TaskStateLeased:
+		return nexusv1.TaskState_TASK_STATE_LEASED
+	case domain.TaskStateCompleted:
+		return nexusv1.TaskState_TASK_STATE_COMPLETED
+	case domain.TaskStateFailed:
+		return nexusv1.TaskState_TASK_STATE_FAILED
+	case domain.TaskStateCancelled:
+		return nexusv1.TaskState_TASK_STATE_CANCELLED
+	default:
+		return nexusv1.TaskState_TASK_STATE_UNSPECIFIED
 	}
 }
 
@@ -70,7 +97,7 @@ func fromProtoFailureCode(c nexusv1.FailureCode) domain.FailureCode {
 	}
 }
 
-func toProtoGetJobResponse(job *domain.Job) (*nexusv1.GetJobResponse, error) {
+func toProtoGetJobResponse(job *domain.Job, tasks []*domain.Task, atts map[domain.AttemptID]*domain.Attempt) (*nexusv1.GetJobResponse, error) {
 	resp := &nexusv1.GetJobResponse{
 		JobId:     string(job.ID),
 		RequestId: string(job.RequestID),
@@ -83,6 +110,8 @@ func toProtoGetJobResponse(job *domain.Job) (*nexusv1.GetJobResponse, error) {
 			CompletedTasks: job.Progress.CompletedTasks,
 			FailedTasks:    job.Progress.FailedTasks,
 			CancelledTasks: job.Progress.CancelledTasks,
+			RetryingTasks:  job.Progress.RetryingTasks,
+			TotalAttempts:  job.Progress.TotalAttempts,
 		},
 		CreatedAt: timestamppb.New(job.CreatedAt),
 	}
@@ -93,6 +122,47 @@ func toProtoGetJobResponse(job *domain.Job) (*nexusv1.GetJobResponse, error) {
 	}
 	if job.CompletedAt != nil {
 		resp.CompletedAt = timestamppb.New(*job.CompletedAt)
+	}
+
+	if len(tasks) > 0 {
+		resp.Tasks = make([]*nexusv1.TaskStatus, 0, len(tasks))
+		for _, t := range tasks {
+			ts := &nexusv1.TaskStatus{
+				TaskId:           string(t.ID),
+				State:            toProtoTaskState(t.State),
+				AttemptCount:     t.AttemptCount,
+				CurrentAttemptId: string(t.CurrentAttemptID),
+			}
+			var refAttemptID domain.AttemptID
+			if t.CurrentAttemptID != "" {
+				refAttemptID = t.CurrentAttemptID
+			} else if len(t.AttemptHistory) > 0 {
+				refAttemptID = t.AttemptHistory[len(t.AttemptHistory)-1]
+			}
+			if refAttemptID != "" && atts != nil {
+				if att := atts[refAttemptID]; att != nil {
+					ts.WorkerId = string(att.WorkerID)
+					ts.SessionId = string(att.SessionID)
+				}
+			}
+			if t.RetryReadyAt != nil {
+				ts.RetryReadyAt = timestamppb.New(*t.RetryReadyAt)
+			}
+			if fail := t.Failure; fail != nil {
+				ts.LastFailure = &nexusv1.TaskFailure{
+					Code:      toProtoFailureCode(fail.Code),
+					Message:   truncateStatusMessage(fail.Message, 512),
+					Retryable: fail.Retryable,
+				}
+			} else if fail := t.LastFailure; fail != nil {
+				ts.LastFailure = &nexusv1.TaskFailure{
+					Code:      toProtoFailureCode(fail.Code),
+					Message:   truncateStatusMessage(fail.Message, 512),
+					Retryable: fail.Retryable,
+				}
+			}
+			resp.Tasks = append(resp.Tasks, ts)
+		}
 	}
 
 	if job.Result != nil {

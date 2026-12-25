@@ -36,7 +36,7 @@ go test -cover ./...
 go build ./...
 ```
 
-## Windows PowerShell Manual Acceptance Procedure (Phase 02)
+## Windows PowerShell Manual Acceptance Procedure (Phase 03)
 
 1. Open four PowerShell terminals in `Source/`.
 2. Terminal 1 — start the controller (loopback-only):
@@ -51,21 +51,28 @@ go build ./...
    ```powershell
    go run ./cmd/worker --controller 127.0.0.1:9090 --id worker-b --slots 1
    ```
-5. Terminal 4 — submit the `count_primes_v1` acceptance job (`1..100000`, `chunk-size=25000`):
+5. Terminal 4 — submit a bounded workload large enough to observe mid-flight worker termination (`1..25000000`, `chunk-size=2500000`):
+   ```powershell
+   go run ./cmd/nexus submit --controller 127.0.0.1:9090 --workload count_primes_v1 --start 1 --end 25000000 --chunk-size 2500000
+   ```
+6. Inspect the running job to confirm both workers hold active leases, then terminate Terminal 3 (`worker-b`, e.g. `Ctrl+C` or `Stop-Process -Force`):
+   ```powershell
+   go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id>
+   ```
+7. Wait for `worker-a` and the controller to recover the lost task and complete the job:
+   ```powershell
+   go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id> --wait --wait-timeout 90s
+   ```
+   Expected final output: `State: JOB_STATE_COMPLETED`, `attempts=11` (showing the lost task was retried once), and `Final Aggregated Result: 1565927`.
+8. For the standard `1..100000` acceptance check:
    ```powershell
    go run ./cmd/nexus submit --controller 127.0.0.1:9090 --workload count_primes_v1 --start 1 --end 100000 --chunk-size 25000 --wait
    ```
    Expected final output: `Final Aggregated Result: 9592`.
-6. Inspect or cancel a job:
-   ```powershell
-   go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id>
-   go run ./cmd/nexus cancel --controller 127.0.0.1:9090 --job-id <job-id>
-   ```
-7. Press `Ctrl+C` in each worker and controller terminal to verify graceful shutdown.
+9. Press `Ctrl+C` in each surviving worker and controller terminal to verify graceful shutdown.
 
-## Current Phase 02 Limitations & Security Boundaries
+## Current Phase 03 Limitations & Security Boundaries
 
 - **Trusted localhost only**: Plaintext gRPC is restricted to loopback addresses (`127.0.0.1` / `::1` / `localhost`). Any local process able to connect to the controller is inside the current trust boundary.
-- **No Phase 03 fault recovery**: Expired leases or worker failures transition the task and job to a safe `failed` state rather than automatically redistributing or retrying tasks.
-- **Volatile storage**: `MemoryStore` is in-memory only; controller restarts lose all state.
+- **Volatile storage (worker recovery only)**: `MemoryStore` is in-memory only; worker failures, lease expirations, and transient task failures are recovered automatically, but **controller** process restarts still lose all state (PostgreSQL persistence is Phase 04 scope).
 - **No production auth/TLS**: No mTLS, remote worker authentication, PostgreSQL persistence, Docker/Kubernetes, or web UI is included.

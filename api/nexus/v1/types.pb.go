@@ -371,6 +371,8 @@ type JobProgress struct {
 	CompletedTasks int32                  `protobuf:"varint,4,opt,name=completed_tasks,json=completedTasks,proto3" json:"completed_tasks,omitempty"`
 	FailedTasks    int32                  `protobuf:"varint,5,opt,name=failed_tasks,json=failedTasks,proto3" json:"failed_tasks,omitempty"`
 	CancelledTasks int32                  `protobuf:"varint,6,opt,name=cancelled_tasks,json=cancelledTasks,proto3" json:"cancelled_tasks,omitempty"`
+	RetryingTasks  int32                  `protobuf:"varint,7,opt,name=retrying_tasks,json=retryingTasks,proto3" json:"retrying_tasks,omitempty"`
+	TotalAttempts  int32                  `protobuf:"varint,8,opt,name=total_attempts,json=totalAttempts,proto3" json:"total_attempts,omitempty"`
 	unknownFields  protoimpl.UnknownFields
 	sizeCache      protoimpl.SizeCache
 }
@@ -443,6 +445,20 @@ func (x *JobProgress) GetFailedTasks() int32 {
 func (x *JobProgress) GetCancelledTasks() int32 {
 	if x != nil {
 		return x.CancelledTasks
+	}
+	return 0
+}
+
+func (x *JobProgress) GetRetryingTasks() int32 {
+	if x != nil {
+		return x.RetryingTasks
+	}
+	return 0
+}
+
+func (x *JobProgress) GetTotalAttempts() int32 {
+	if x != nil {
+		return x.TotalAttempts
 	}
 	return 0
 }
@@ -707,7 +723,7 @@ const file_nexus_v1_types_proto_rawDesc = "" +
 	"\trange_end\x18\x02 \x01(\x03R\brangeEnd\"4\n" +
 	"\x11CountPrimesResult\x12\x1f\n" +
 	"\vprime_count\x18\x01 \x01(\x03R\n" +
-	"primeCount\"\xeb\x01\n" +
+	"primeCount\"\xb9\x02\n" +
 	"\vJobProgress\x12\x1f\n" +
 	"\vtotal_tasks\x18\x01 \x01(\x05R\n" +
 	"totalTasks\x12#\n" +
@@ -715,7 +731,9 @@ const file_nexus_v1_types_proto_rawDesc = "" +
 	"\fleased_tasks\x18\x03 \x01(\x05R\vleasedTasks\x12'\n" +
 	"\x0fcompleted_tasks\x18\x04 \x01(\x05R\x0ecompletedTasks\x12!\n" +
 	"\ffailed_tasks\x18\x05 \x01(\x05R\vfailedTasks\x12'\n" +
-	"\x0fcancelled_tasks\x18\x06 \x01(\x05R\x0ecancelledTasks\"X\n" +
+	"\x0fcancelled_tasks\x18\x06 \x01(\x05R\x0ecancelledTasks\x12%\n" +
+	"\x0eretrying_tasks\x18\a \x01(\x05R\rretryingTasks\x12%\n" +
+	"\x0etotal_attempts\x18\b \x01(\x05R\rtotalAttempts\"X\n" +
 	"\n" +
 	"TaskResult\x12@\n" +
 	"\fcount_primes\x18\x01 \x01(\v2\x1b.nexus.v1.CountPrimesResultH\x00R\vcountPrimesB\b\n" +

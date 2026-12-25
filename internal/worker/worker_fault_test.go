@@ -359,6 +359,10 @@ func TestWorkerHardDeadlineExceeded(t *testing.T) {
 		RenewalInterval: 25 * time.Millisecond,
 		AttemptDeadline: 120 * time.Millisecond,
 	}
+	cfg.Retry = config.RetryPolicy{
+		MaxAttempts: 3,
+		RetryDelays: []time.Duration{20 * time.Millisecond, 40 * time.Millisecond},
+	}
 
 	_, addr, jobCli, cleanup := startControllerForWorkerTest(t, cfg, ctrlReg)
 	defer cleanup()

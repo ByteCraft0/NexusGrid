@@ -68,6 +68,8 @@ type DistributedStore interface {
 	RenewLease(workerID domain.WorkerID, sessionID domain.SessionID, taskID domain.TaskID, attemptID domain.AttemptID, leaseDuration, sessionTimeout time.Duration) (*domain.Attempt, error)
 	ReportResult(params ReportResultParams) (bool, error)
 	GetAttempt(attemptID domain.AttemptID) (*domain.Attempt, error)
+	GetJobDetails(jobID domain.JobID) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, error)
+	GetJobDetailsPage(jobID domain.JobID, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error)
 	ExpireLeasesAndSessions(sessionTimeout time.Duration) (int, int)
 }
 
@@ -96,6 +98,18 @@ func (s *MemoryStore) SubmitJob(params SubmitJobParams) (*domain.Job, bool, erro
 	}
 	if s.limits.MaxTotalTasks > 0 && len(s.tasks)+len(params.Tasks) > s.limits.MaxTotalTasks {
 		return nil, false, fmt.Errorf("%w: maximum total tasks (%d) exceeded", ErrResourceLimitExceeded, s.limits.MaxTotalTasks)
+	}
+
+	// Reserve remaining permitted attempts for every already-admitted nonterminal task
+	// (both pending and active/leased) plus full retry budget for newly admitted tasks,
+	// so new submissions cannot starve recovery of admitted work.
+	reserved := s.reservedRecoveryObligationsLocked(s.retryPolicy.MaxAttempts)
+	newObligation := safeMulInt(len(params.Tasks), s.retryPolicy.MaxAttempts)
+	if maxAtt := s.maxAttemptHistoryLocked(); maxAtt > 0 && safeAddInt(len(s.attempts), safeAddInt(reserved, newObligation)) > maxAtt {
+		return nil, false, fmt.Errorf("%w: insufficient attempt history capacity (%d) for admitted and new work", ErrResourceLimitExceeded, maxAtt)
+	}
+	if maxClaims := s.maxClaimRecordsLocked(); maxClaims > 0 && safeAddInt(len(s.claimAttempts), safeAddInt(reserved, newObligation)) > maxClaims {
+		return nil, false, fmt.Errorf("%w: insufficient claim replay capacity (%d) for admitted and new work", ErrResourceLimitExceeded, maxClaims)
 	}
 
 	jobCopy := params.Job.Clone()
@@ -150,6 +164,7 @@ func (s *MemoryStore) CancelJob(jobID domain.JobID, reason string) (*domain.Job,
 		}
 		if !t.State.IsTerminal() {
 			t.State = domain.TaskStateCancelled
+			t.RetryReadyAt = nil
 			t.Failure = failure.Clone()
 			t.CompletedAt = &now
 		}
@@ -382,11 +397,26 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 	}
 
 	sk := slotKey{sessionID: params.SessionID, slotID: params.SlotID}
-	if _, occupied := s.slotAttempts[sk]; occupied {
-		return nil, fmt.Errorf("%w: slot %q already owns an active attempt", ErrSlotOccupied, params.SlotID)
+	if oldAttID, occupied := s.slotAttempts[sk]; occupied {
+		if oldAtt := s.attempts[oldAttID]; oldAtt != nil && oldAtt.State == domain.AttemptStateActive {
+			if !now.Before(oldAtt.HardDeadline) {
+				s.expireAttemptLocked(oldAtt, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded")
+			} else if !now.Before(oldAtt.LeaseExpiresAt) {
+				s.expireAttemptLocked(oldAtt, now, domain.FailureCodeLeaseExpired, "task lease expired")
+			}
+		}
+		if _, stillOccupied := s.slotAttempts[sk]; stillOccupied {
+			return nil, fmt.Errorf("%w: slot %q already owns an active attempt", ErrSlotOccupied, params.SlotID)
+		}
 	}
 	if sess.OccupiedSlots >= sess.TotalSlots {
 		return nil, fmt.Errorf("%w: worker %q has no free slots (%d/%d)", ErrNoAvailableSlots, params.WorkerID, sess.OccupiedSlots, sess.TotalSlots)
+	}
+	if maxAtt := s.maxAttemptHistoryLocked(); maxAtt > 0 && len(s.attempts) >= maxAtt {
+		return nil, fmt.Errorf("%w: maximum attempt history (%d) reached", ErrResourceLimitExceeded, maxAtt)
+	}
+	if maxClaims := s.maxClaimRecordsLocked(); maxClaims > 0 && len(s.claimAttempts) >= maxClaims {
+		return nil, fmt.Errorf("%w: maximum claim replay records (%d) reached", ErrResourceLimitExceeded, maxClaims)
 	}
 
 	var selectedJob *domain.Job
@@ -401,11 +431,18 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 		}
 		for _, tid := range s.jobTasks[jid] {
 			t := s.tasks[tid]
-			if t != nil && t.State == domain.TaskStatePending {
-				selectedJob = job
-				selectedTask = t
-				break
+			if t == nil || t.State != domain.TaskStatePending {
+				continue
 			}
+			if t.RetryReadyAt != nil && now.Before(*t.RetryReadyAt) {
+				continue
+			}
+			if s.retryPolicy.MaxAttempts > 0 && t.AttemptCount >= int32(s.retryPolicy.MaxAttempts) {
+				continue
+			}
+			selectedJob = job
+			selectedTask = t
+			break
 		}
 		if selectedTask != nil {
 			break
@@ -422,12 +459,14 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 	}
 
 	s.seq++
+	selectedTask.AttemptCount++
+	selectedTask.RetryReadyAt = nil
 	attemptID := domain.AttemptID(fmt.Sprintf("%s-attempt-%d", selectedTask.ID, s.seq))
 	att := &domain.Attempt{
 		ID:             attemptID,
 		JobID:          selectedJob.ID,
 		TaskID:         selectedTask.ID,
-		AttemptNumber:  1,
+		AttemptNumber:  selectedTask.AttemptCount,
 		WorkerID:       params.WorkerID,
 		SessionID:      params.SessionID,
 		SlotID:         params.SlotID,
@@ -441,6 +480,7 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 
 	selectedTask.State = domain.TaskStateLeased
 	selectedTask.CurrentAttemptID = attemptID
+	selectedTask.AttemptHistory = append(selectedTask.AttemptHistory, attemptID)
 
 	s.attempts[attemptID] = att
 	s.slotAttempts[sk] = attemptID
@@ -539,20 +579,35 @@ func (s *MemoryStore) ReportResult(params ReportResultParams) (bool, error) {
 		return false, fmt.Errorf("%w: missing task or job for attempt %q", ErrAttemptNotFound, params.AttemptID)
 	}
 
-	// Idempotent replay handling for already-accepted outcomes on this attempt.
-	if att.State == domain.AttemptStateCompleted && task.State == domain.TaskStateCompleted {
-		if params.Result != nil && task.Result != nil && task.Result.Equal(params.Result) {
+	// Idempotent replay handling for already-accepted outcomes on this attempt,
+	// even if the task has since been reassigned, retried, or completed by a later attempt.
+	switch att.State {
+	case domain.AttemptStateCompleted:
+		if params.Result != nil && att.Result != nil && att.Result.Equal(params.Result) {
 			return true, nil
 		}
-		return false, fmt.Errorf("%w: attempt %q already completed with a different result", ErrConflictingResult, params.AttemptID)
-	}
-	if att.State == domain.AttemptStateFailed && task.State == domain.TaskStateFailed {
-		if params.Failure != nil && task.Failure != nil &&
-			task.Failure.Code == params.Failure.Code &&
-			task.Failure.Message == params.Failure.Message {
-			return true, nil
+		return false, fmt.Errorf("%w: attempt %q already completed with a different outcome", ErrConflictingResult, params.AttemptID)
+	case domain.AttemptStateFailed:
+		if params.Failure != nil && att.Failure != nil {
+			if att.ReportedFailure != nil {
+				if att.ReportedFailure.Equal(params.Failure) {
+					return true, nil
+				}
+			} else if att.Failure.Equal(params.Failure) {
+				return true, nil
+			}
 		}
-		return false, fmt.Errorf("%w: attempt %q already failed with a different failure", ErrConflictingResult, params.AttemptID)
+		return false, fmt.Errorf("%w: attempt %q already failed with a different outcome", ErrConflictingResult, params.AttemptID)
+	case domain.AttemptStateExpired:
+		if att.Failure != nil && att.Failure.Code == domain.FailureCodeDeadlineExceeded {
+			return false, fmt.Errorf("%w: attempt %q hard deadline exceeded", ErrAttemptDeadlineExceeded, att.ID)
+		}
+		if att.Failure != nil && att.Failure.Code == domain.FailureCodeLeaseExpired {
+			return false, fmt.Errorf("%w: attempt %q lease expired", ErrLeaseExpired, att.ID)
+		}
+		return false, fmt.Errorf("%w: attempt %q is in state %s", ErrAttemptNotActive, att.ID, att.State)
+	case domain.AttemptStateRevoked:
+		return false, fmt.Errorf("%w: attempt %q is in state %s", ErrAttemptNotActive, att.ID, att.State)
 	}
 
 	if job.State != domain.JobStateRunning {
@@ -588,6 +643,7 @@ func (s *MemoryStore) ReportResult(params ReportResultParams) (bool, error) {
 		}
 
 		att.State = domain.AttemptStateCompleted
+		att.Result = params.Result.Clone()
 		att.CompletedAt = &now
 		att.UpdatedAt = now
 		s.releaseSlotLocked(att.SessionID, att.SlotID, att.ID)
@@ -595,6 +651,7 @@ func (s *MemoryStore) ReportResult(params ReportResultParams) (bool, error) {
 		task.State = domain.TaskStateCompleted
 		task.Result = params.Result.Clone()
 		task.Failure = nil
+		task.RetryReadyAt = nil
 		task.CompletedAt = &now
 
 		s.refreshJobProgressLocked(job.ID)
@@ -624,21 +681,109 @@ func (s *MemoryStore) ReportResult(params ReportResultParams) (bool, error) {
 		return false, nil
 	}
 
-	// Typed failure report.
-	failCopy := params.Failure.Clone()
+	// Typed failure report: classify via authoritative controller policy.
+	classification := domain.ClassifyFailure(params.Failure)
+	classifiedFail := &domain.Failure{
+		Code:      classification.Code,
+		Message:   params.Failure.Message,
+		Retryable: classification.Retryable,
+	}
 	att.State = domain.AttemptStateFailed
-	att.Failure = failCopy
+	att.Failure = classifiedFail.Clone()
+	att.ReportedFailure = params.Failure.Clone()
 	att.CompletedAt = &now
 	att.UpdatedAt = now
 	s.releaseSlotLocked(att.SessionID, att.SlotID, att.ID)
 
-	task.State = domain.TaskStateFailed
-	task.Failure = failCopy.Clone()
-	task.Result = nil
-	task.CompletedAt = &now
-
-	s.failJobAndRevokeRemainingLocked(job.ID, now, failCopy)
+	s.handleTaskFailureLocked(task, att, classifiedFail, now)
 	return false, nil
+}
+
+// GetJobDetails returns a defensive snapshot of the job, its ordered tasks, and their referenced attempts.
+func (s *MemoryStore) GetJobDetails(jobID domain.JobID) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	job, ok := s.jobs[jobID]
+	if !ok {
+		return nil, nil, nil, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+	ids := s.jobTasks[jobID]
+	tasks := make([]*domain.Task, 0, len(ids))
+	atts := make(map[domain.AttemptID]*domain.Attempt)
+	for _, tid := range ids {
+		t := s.tasks[tid]
+		if t == nil {
+			continue
+		}
+		tasks = append(tasks, t.Clone())
+		for _, aid := range t.AttemptHistory {
+			if att, exists := s.attempts[aid]; exists {
+				atts[aid] = att.Clone()
+			}
+		}
+	}
+	sort.Slice(tasks, func(i, j int) bool {
+		if tasks[i].Ordinal == tasks[j].Ordinal {
+			return tasks[i].ID < tasks[j].ID
+		}
+		return tasks[i].Ordinal < tasks[j].Ordinal
+	})
+	return job.Clone(), tasks, atts, nil
+}
+
+// GetJobDetailsPage returns a paginated defensive snapshot of the job, a bounded slice of its ordered tasks,
+// and only the latest/current attempt metadata needed for TaskStatus reporting.
+func (s *MemoryStore) GetJobDetailsPage(jobID domain.JobID, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error) {
+	if offset < 0 || limit < 0 {
+		return nil, nil, nil, 0, false, fmt.Errorf("%w: offset and limit must be non-negative", ErrInvalidStoreInput)
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	job, ok := s.jobs[jobID]
+	if !ok {
+		return nil, nil, nil, 0, false, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+	ids := s.jobTasks[jobID]
+	ordered := make([]*domain.Task, 0, len(ids))
+	for _, tid := range ids {
+		if t := s.tasks[tid]; t != nil {
+			ordered = append(ordered, t)
+		}
+	}
+	sort.Slice(ordered, func(i, j int) bool {
+		if ordered[i].Ordinal == ordered[j].Ordinal {
+			return ordered[i].ID < ordered[j].ID
+		}
+		return ordered[i].Ordinal < ordered[j].Ordinal
+	})
+
+	if offset >= len(ordered) {
+		return job.Clone(), nil, nil, len(ordered), false, nil
+	}
+	end := len(ordered)
+	if limit > 0 && offset+limit < end {
+		end = offset + limit
+	}
+	truncated := end < len(ordered)
+
+	tasks := make([]*domain.Task, 0, end-offset)
+	atts := make(map[domain.AttemptID]*domain.Attempt)
+	for _, t := range ordered[offset:end] {
+		tasks = append(tasks, t.Clone())
+		refAttemptID := t.CurrentAttemptID
+		if refAttemptID == "" && len(t.AttemptHistory) > 0 {
+			refAttemptID = t.AttemptHistory[len(t.AttemptHistory)-1]
+		}
+		if refAttemptID != "" {
+			if att, exists := s.attempts[refAttemptID]; exists {
+				atts[refAttemptID] = att.Clone()
+			}
+		}
+	}
+	return job.Clone(), tasks, atts, end, truncated, nil
 }
 
 // GetAttempt returns a defensive copy of the attempt with the given ID.
@@ -660,8 +805,9 @@ func (s *MemoryStore) ExpireLeasesAndSessions(sessionTimeout time.Duration) (int
 
 	now := s.now().UTC()
 	expiredAttempts := 0
-	for _, att := range s.attempts {
-		if att.State != domain.AttemptStateActive {
+	for _, attID := range s.slotAttempts {
+		att := s.attempts[attID]
+		if att == nil || att.State != domain.AttemptStateActive {
 			continue
 		}
 		if !now.Before(att.HardDeadline) {
@@ -679,11 +825,27 @@ func (s *MemoryStore) ExpireLeasesAndSessions(sessionTimeout time.Duration) (int
 			if sess.Status == domain.SessionStatusActive && now.Sub(sess.LastHeartbeatAt) > sessionTimeout {
 				sess.Status = domain.SessionStatusInactive
 				expiredSessions++
+				expiredAttempts += s.expireSessionAttemptsLocked(sess.SessionID, now, "worker session expired")
 			}
 		}
 	}
 
 	return expiredAttempts, expiredSessions
+}
+
+func (s *MemoryStore) expireSessionAttemptsLocked(sessionID domain.SessionID, now time.Time, msg string) int {
+	expired := 0
+	for sk, attID := range s.slotAttempts {
+		if sk.sessionID != sessionID {
+			continue
+		}
+		att := s.attempts[attID]
+		if att != nil && att.State == domain.AttemptStateActive {
+			s.expireAttemptLocked(att, now, domain.FailureCodeWorkerLost, msg)
+			expired++
+		}
+	}
+	return expired
 }
 
 func (s *MemoryStore) validateActiveSessionLocked(workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (*domain.WorkerSession, error) {
@@ -698,17 +860,24 @@ func (s *MemoryStore) validateActiveSessionLocked(workerID domain.WorkerID, sess
 	if sess.Status != domain.SessionStatusActive {
 		return nil, fmt.Errorf("%w: session %q is %s", ErrSessionInactive, sessionID, sess.Status)
 	}
-	if sessionTimeout > 0 && s.now().UTC().Sub(sess.LastHeartbeatAt) > sessionTimeout {
+	now := s.now().UTC()
+	if sessionTimeout > 0 && now.Sub(sess.LastHeartbeatAt) > sessionTimeout {
 		sess.Status = domain.SessionStatusInactive
+		s.expireSessionAttemptsLocked(sessionID, now, "worker session timed out")
 		return nil, fmt.Errorf("%w: session %q timed out", ErrSessionInactive, sessionID)
 	}
 	return sess, nil
 }
 
 func (s *MemoryStore) expireAttemptLocked(att *domain.Attempt, now time.Time, code domain.FailureCode, msg string) {
+	if att == nil || att.State != domain.AttemptStateActive {
+		return
+	}
+	classification := domain.ClassifyFailure(&domain.Failure{Code: code, Message: msg})
 	fail := &domain.Failure{
-		Code:    code,
-		Message: msg,
+		Code:      classification.Code,
+		Message:   msg,
+		Retryable: classification.Retryable,
 	}
 	att.State = domain.AttemptStateExpired
 	att.Failure = fail
@@ -716,12 +885,48 @@ func (s *MemoryStore) expireAttemptLocked(att *domain.Attempt, now time.Time, co
 	att.UpdatedAt = now
 	s.releaseSlotLocked(att.SessionID, att.SlotID, att.ID)
 
-	if task := s.tasks[att.TaskID]; task != nil && !task.State.IsTerminal() {
-		task.State = domain.TaskStateFailed
-		task.Failure = fail.Clone()
-		task.CompletedAt = &now
+	task := s.tasks[att.TaskID]
+	s.handleTaskFailureLocked(task, att, fail, now)
+}
+
+func (s *MemoryStore) handleTaskFailureLocked(task *domain.Task, att *domain.Attempt, classified *domain.Failure, now time.Time) {
+	if task == nil || task.State.IsTerminal() {
+		if att != nil {
+			s.refreshJobProgressLocked(att.JobID)
+		}
+		return
 	}
-	s.failJobAndRevokeRemainingLocked(att.JobID, now, fail)
+	if att != nil && task.CurrentAttemptID != att.ID {
+		s.refreshJobProgressLocked(task.JobID)
+		return
+	}
+	job := s.jobs[task.JobID]
+	if job == nil || job.State.IsTerminal() {
+		s.refreshJobProgressLocked(task.JobID)
+		return
+	}
+
+	if classified != nil && classified.Retryable {
+		if retryAt, ok := s.retryPolicy.NextRetryAt(now, task.AttemptCount); ok {
+			task.State = domain.TaskStatePending
+			task.CurrentAttemptID = ""
+			task.RetryReadyAt = &retryAt
+			task.LastFailure = classified.Clone()
+			task.Failure = nil
+			job.UpdatedAt = now
+			s.refreshJobProgressLocked(job.ID)
+			return
+		}
+	}
+
+	task.State = domain.TaskStateFailed
+	task.CurrentAttemptID = ""
+	task.RetryReadyAt = nil
+	task.LastFailure = classified.Clone()
+	task.Failure = classified.Clone()
+	task.Result = nil
+	task.CompletedAt = &now
+	s.failJobAndRevokeRemainingLocked(job.ID, now, classified)
 }
 
 func (s *MemoryStore) revokeAttemptLocked(attemptID domain.AttemptID, now time.Time, failure *domain.Failure) {
@@ -756,6 +961,7 @@ func (s *MemoryStore) failJobAndRevokeRemainingLocked(jobID domain.JobID, now ti
 			s.revokeAttemptLocked(t.CurrentAttemptID, now, revokeFail)
 		}
 		t.State = domain.TaskStateCancelled
+		t.RetryReadyAt = nil
 		t.Failure = revokeFail.Clone()
 		t.CompletedAt = &now
 	}
@@ -804,6 +1010,12 @@ func (s *MemoryStore) collectTaskResultsLocked(jobID domain.JobID) []domain.Task
 }
 
 func normalizeWorkloads(in []domain.WorkloadID) []domain.WorkloadID {
+	if len(in) == 1 {
+		if in[0] == "" {
+			return nil
+		}
+		return []domain.WorkloadID{in[0]}
+	}
 	seen := make(map[domain.WorkloadID]struct{}, len(in))
 	out := make([]domain.WorkloadID, 0, len(in))
 	for _, w := range in {

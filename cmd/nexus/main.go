@@ -345,7 +345,7 @@ func waitAndPrintJob(ctx context.Context, client nexusv1.JobServiceClient, jobID
 	deadline := time.Now().Add(timeout)
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, config.DefaultCallTimeout)
-		resp, err := client.GetJob(callCtx, &nexusv1.GetJobRequest{JobId: jobID})
+		resp, err := client.GetJob(callCtx, &nexusv1.GetJobRequest{JobId: jobID, SummaryOnly: true})
 		cancel()
 		if err != nil {
 			fmt.Fprintf(stderr, "get: RPC failed: %v\n", err)
@@ -356,6 +356,11 @@ func waitAndPrintJob(ctx context.Context, client nexusv1.JobServiceClient, jobID
 		if state == nexusv1.JobState_JOB_STATE_COMPLETED ||
 			state == nexusv1.JobState_JOB_STATE_FAILED ||
 			state == nexusv1.JobState_JOB_STATE_CANCELLED {
+			detailCtx, detailCancel := context.WithTimeout(ctx, config.DefaultCallTimeout)
+			if detailResp, detailErr := client.GetJob(detailCtx, &nexusv1.GetJobRequest{JobId: jobID}); detailErr == nil {
+				resp = detailResp
+			}
+			detailCancel()
 			printGetJobResponse(stdout, resp)
 			if state == nexusv1.JobState_JOB_STATE_FAILED || state == nexusv1.JobState_JOB_STATE_CANCELLED {
 				return 1
@@ -364,6 +369,11 @@ func waitAndPrintJob(ctx context.Context, client nexusv1.JobServiceClient, jobID
 		}
 
 		if time.Now().After(deadline) {
+			detailCtx, detailCancel := context.WithTimeout(ctx, config.DefaultCallTimeout)
+			if detailResp, detailErr := client.GetJob(detailCtx, &nexusv1.GetJobRequest{JobId: jobID}); detailErr == nil {
+				resp = detailResp
+			}
+			detailCancel()
 			printGetJobResponse(stdout, resp)
 			fmt.Fprintf(stderr, "timed out waiting for job %s after %s\n", jobID, timeout)
 			return 1
@@ -384,9 +394,28 @@ func printGetJobResponse(stdout io.Writer, resp *nexusv1.GetJobResponse) {
 	fmt.Fprintf(stdout, "Workload: %s\n", resp.GetWorkload())
 	fmt.Fprintf(stdout, "State: %s\n", resp.GetState())
 	if p := resp.GetProgress(); p != nil {
-		fmt.Fprintf(stdout, "Progress: total=%d pending=%d leased=%d completed=%d failed=%d cancelled=%d\n",
+		fmt.Fprintf(stdout, "Progress: total=%d pending=%d leased=%d completed=%d failed=%d cancelled=%d retrying=%d attempts=%d\n",
 			p.GetTotalTasks(), p.GetPendingTasks(), p.GetLeasedTasks(),
-			p.GetCompletedTasks(), p.GetFailedTasks(), p.GetCancelledTasks())
+			p.GetCompletedTasks(), p.GetFailedTasks(), p.GetCancelledTasks(),
+			p.GetRetryingTasks(), p.GetTotalAttempts())
+	}
+	for _, t := range resp.GetTasks() {
+		if t.GetAttemptCount() > 1 || t.GetRetryReadyAt() != nil || t.GetLastFailure() != nil || t.GetState() == nexusv1.TaskState_TASK_STATE_LEASED || t.GetState() == nexusv1.TaskState_TASK_STATE_FAILED {
+			fmt.Fprintf(stdout, "  Task %s: state=%s attempts=%d", t.GetTaskId(), t.GetState(), t.GetAttemptCount())
+			if t.GetCurrentAttemptId() != "" {
+				fmt.Fprintf(stdout, " attempt=%s", t.GetCurrentAttemptId())
+			}
+			if t.GetWorkerId() != "" {
+				fmt.Fprintf(stdout, " worker=%s session=%s", t.GetWorkerId(), t.GetSessionId())
+			}
+			if t.GetRetryReadyAt() != nil {
+				fmt.Fprintf(stdout, " retry_ready_at=%s", t.GetRetryReadyAt().AsTime().Format(time.RFC3339))
+			}
+			if lf := t.GetLastFailure(); lf != nil {
+				fmt.Fprintf(stdout, " last_failure=[%s:%s]", lf.GetCode(), lf.GetMessage())
+			}
+			fmt.Fprintln(stdout)
+		}
 	}
 	if res := resp.GetResult(); res != nil && res.GetCountPrimes() != nil {
 		fmt.Fprintf(stdout, "Final Aggregated Result: %d\n", res.GetCountPrimes().GetPrimeCount())

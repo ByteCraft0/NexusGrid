@@ -38,6 +38,7 @@ NexusGrid provides **at-least-once task execution with idempotent result accepta
 - **Single claim per slot**: An execution slot cannot own multiple active claims simultaneously.
 - **No implicit lease renewal**: `Heartbeat` only maintains session liveness and never renews task leases.
 - **Fencing stale attempts**: Expired or revoked attempts cannot regain authority, and stale results cannot overwrite already accepted results.
-- **Idempotent result reporting**: Duplicate identical `ReportResult` calls are accepted idempotently (`duplicate = true`); conflicting duplicate reports are rejected.
-- **Cancellation**: `CancelJob` transitions unfinished tasks and revokes active attempt ownership.
+- **Idempotent result reporting**: Duplicate identical `ReportResult` calls (both `TaskResult` and accepted `TaskFailure`) are accepted idempotently (`duplicate = true`) even after task reassignment or job completion; conflicting duplicate reports are rejected.
+- **Cancellation**: `CancelJob` atomically transitions unfinished tasks (including tasks awaiting retry backoff) and revokes active attempt ownership.
+- **Recovery observability**: `GetJobResponse` includes `JobProgress.retrying_tasks`, `JobProgress.total_attempts`, and per-task `TaskStatus` records (`attempt_count`, `current_attempt_id`, `worker_id`, `session_id`, `retry_ready_at`, `last_failure`).
 - **Aggregation**: Only successfully accepted task results contribute to `JobResult`.

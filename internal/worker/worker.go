@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -472,16 +473,28 @@ func (w *Worker) executeAssignment(
 
 	if execErr != nil {
 		code := nexusv1.FailureCode_FAILURE_CODE_EXECUTION_ERROR
-		if errors.Is(execErr, context.DeadlineExceeded) {
+		retryable := false
+		switch {
+		case errors.Is(execErr, workloads.ErrInvalidWorkloadParams),
+			errors.Is(execErr, workloads.ErrUnsupportedWorkload),
+			errors.Is(execErr, workloads.ErrResourceLimitExceeded):
+			code = nexusv1.FailureCode_FAILURE_CODE_INVALID_INPUT
+		case errors.Is(execErr, context.DeadlineExceeded):
 			code = nexusv1.FailureCode_FAILURE_CODE_DEADLINE_EXCEEDED
-		} else if errors.Is(execErr, context.Canceled) {
+			retryable = true
+		case errors.Is(execErr, context.Canceled):
 			code = nexusv1.FailureCode_FAILURE_CODE_CANCELLED
+		default:
+			var tempErr interface{ Temporary() bool }
+			if errors.As(execErr, &tempErr) && tempErr.Temporary() {
+				retryable = true
+			}
 		}
 		reportReq.Outcome = &nexusv1.ReportResultRequest_Failure{
 			Failure: &nexusv1.TaskFailure{
 				Code:      code,
 				Message:   execErr.Error(),
-				Retryable: false,
+				Retryable: retryable,
 			},
 		}
 	} else {
@@ -535,9 +548,14 @@ func (w *Worker) reportWithTransportRetry(
 			return
 		}
 		callCtx, cancel := context.WithTimeout(ctx, w.cfg.CallTimeout)
-		_, err := client.ReportResult(callCtx, req)
+		resp, err := client.ReportResult(callCtx, req)
 		cancel()
-		if err == nil || !isTransientGRPCError(err) {
+		if err == nil {
+			// Whether accepted, deduplicated, or rejected as stale ownership, do not retry locally.
+			_ = resp
+			return
+		}
+		if !isTransientGRPCError(err) {
 			return
 		}
 		if !sleepWithContext(ctx, w.cfg.ReconnectBackoff) {
@@ -559,7 +577,14 @@ func isSessionInvalidError(err error) bool {
 	if !ok {
 		return false
 	}
-	return st.Code() == codes.NotFound || st.Code() == codes.FailedPrecondition || st.Code() == codes.Unauthenticated
+	if st.Code() == codes.NotFound || st.Code() == codes.Unauthenticated {
+		return true
+	}
+	if st.Code() == codes.FailedPrecondition {
+		msg := strings.ToLower(st.Message())
+		return strings.Contains(msg, "session")
+	}
+	return false
 }
 
 func sleepWithContext(ctx context.Context, d time.Duration) bool {
