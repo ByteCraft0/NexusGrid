@@ -195,3 +195,58 @@ func TestCloneMethods(t *testing.T) {
 		t.Fatal("mutating cloned task affected original")
 	}
 }
+
+func TestAttemptAndWorkerSessionClone(t *testing.T) {
+	if ((*Attempt)(nil)).Clone() != nil {
+		t.Fatal("expected nil Attempt clone to be nil")
+	}
+	if ((*WorkerSession)(nil)).Clone() != nil {
+		t.Fatal("expected nil WorkerSession clone to be nil")
+	}
+	if ((*WorkerSession)(nil)).AvailableSlots() != 0 {
+		t.Fatal("expected nil WorkerSession AvailableSlots to be 0")
+	}
+
+	now := time.Now().UTC()
+	att := &Attempt{
+		ID:          "att-1",
+		JobID:       "job-1",
+		TaskID:      "task-1",
+		State:       AttemptStateFailed,
+		CompletedAt: &now,
+		Failure:     &Failure{Code: FailureCodeExecutionError, Message: "boom"},
+	}
+	attCopy := att.Clone()
+	attCopy.Failure.Message = "mutated"
+	*attCopy.CompletedAt = now.Add(time.Hour)
+	if att.Failure.Message != "boom" || !att.CompletedAt.Equal(now) {
+		t.Fatal("Attempt.Clone did not deep-copy Failure/CompletedAt")
+	}
+
+	sess := &WorkerSession{
+		WorkerID:           "w1",
+		SessionID:          "s1",
+		SupportedWorkloads: []WorkloadID{"count_primes_v1"},
+		TotalSlots:         4,
+		OccupiedSlots:      1,
+		Status:             SessionStatusActive,
+	}
+	if sess.AvailableSlots() != 3 {
+		t.Fatalf("AvailableSlots = %d, want 3", sess.AvailableSlots())
+	}
+	sessCopy := sess.Clone()
+	sessCopy.SupportedWorkloads[0] = "mutated"
+	if sess.SupportedWorkloads[0] != "count_primes_v1" {
+		t.Fatal("WorkerSession.Clone did not deep-copy SupportedWorkloads")
+	}
+	sess.OccupiedSlots = 5
+	if sess.AvailableSlots() != 0 {
+		t.Fatalf("AvailableSlots when over-occupied = %d, want 0", sess.AvailableSlots())
+	}
+
+	for _, st := range []SessionStatus{SessionStatusUnspecified, SessionStatusActive, SessionStatusInactive, SessionStatusRevoked, SessionStatus(99)} {
+		if st.String() == "" {
+			t.Fatalf("SessionStatus(%d).String() is empty", st)
+		}
+	}
+}

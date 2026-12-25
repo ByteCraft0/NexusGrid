@@ -29,8 +29,13 @@ type RegisterWorkerRequest struct {
 	WorkerId           string                 `protobuf:"bytes,1,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
 	SupportedWorkloads []string               `protobuf:"bytes,2,rep,name=supported_workloads,json=supportedWorkloads,proto3" json:"supported_workloads,omitempty"`
 	AvailableSlots     int32                  `protobuf:"varint,3,opt,name=available_slots,json=availableSlots,proto3" json:"available_slots,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// Client-supplied idempotency key for a single registration attempt.
+	// Reusing the same registration_id with identical parameters returns the existing session;
+	// reusing it with conflicting parameters is rejected. A new registration_id for an existing
+	// worker_id deliberately replaces the prior session.
+	RegistrationId string `protobuf:"bytes,4,opt,name=registration_id,json=registrationId,proto3" json:"registration_id,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *RegisterWorkerRequest) Reset() {
@@ -84,6 +89,13 @@ func (x *RegisterWorkerRequest) GetAvailableSlots() int32 {
 	return 0
 }
 
+func (x *RegisterWorkerRequest) GetRegistrationId() string {
+	if x != nil {
+		return x.RegistrationId
+	}
+	return ""
+}
+
 // RegisterWorkerResponse returns the controller-assigned session and timing parameters.
 type RegisterWorkerResponse struct {
 	state             protoimpl.MessageState `protogen:"open.v1"`
@@ -92,6 +104,7 @@ type RegisterWorkerResponse struct {
 	HeartbeatInterval *durationpb.Duration   `protobuf:"bytes,3,opt,name=heartbeat_interval,json=heartbeatInterval,proto3" json:"heartbeat_interval,omitempty"`
 	LeaseDuration     *durationpb.Duration   `protobuf:"bytes,4,opt,name=lease_duration,json=leaseDuration,proto3" json:"lease_duration,omitempty"`
 	RegisteredAt      *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=registered_at,json=registeredAt,proto3" json:"registered_at,omitempty"`
+	Deduplicated      bool                   `protobuf:"varint,6,opt,name=deduplicated,proto3" json:"deduplicated,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -159,6 +172,13 @@ func (x *RegisterWorkerResponse) GetRegisteredAt() *timestamppb.Timestamp {
 		return x.RegisteredAt
 	}
 	return nil
+}
+
+func (x *RegisterWorkerResponse) GetDeduplicated() bool {
+	if x != nil {
+		return x.Deduplicated
+	}
+	return false
 }
 
 // HeartbeatRequest reports session liveness without renewing task leases.
@@ -961,18 +981,20 @@ var File_nexus_v1_worker_service_proto protoreflect.FileDescriptor
 
 const file_nexus_v1_worker_service_proto_rawDesc = "" +
 	"\n" +
-	"\x1dnexus/v1/worker_service.proto\x12\bnexus.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14nexus/v1/types.proto\"\x8e\x01\n" +
+	"\x1dnexus/v1/worker_service.proto\x12\bnexus.v1\x1a\x1egoogle/protobuf/duration.proto\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x14nexus/v1/types.proto\"\xb7\x01\n" +
 	"\x15RegisterWorkerRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12/\n" +
 	"\x13supported_workloads\x18\x02 \x03(\tR\x12supportedWorkloads\x12'\n" +
-	"\x0favailable_slots\x18\x03 \x01(\x05R\x0eavailableSlots\"\xa1\x02\n" +
+	"\x0favailable_slots\x18\x03 \x01(\x05R\x0eavailableSlots\x12'\n" +
+	"\x0fregistration_id\x18\x04 \x01(\tR\x0eregistrationId\"\xc5\x02\n" +
 	"\x16RegisterWorkerResponse\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1d\n" +
 	"\n" +
 	"session_id\x18\x02 \x01(\tR\tsessionId\x12H\n" +
 	"\x12heartbeat_interval\x18\x03 \x01(\v2\x19.google.protobuf.DurationR\x11heartbeatInterval\x12@\n" +
 	"\x0elease_duration\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\rleaseDuration\x12?\n" +
-	"\rregistered_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\fregisteredAt\"\x9f\x01\n" +
+	"\rregistered_at\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\fregisteredAt\x12\"\n" +
+	"\fdeduplicated\x18\x06 \x01(\bR\fdeduplicated\"\x9f\x01\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tworker_id\x18\x01 \x01(\tR\bworkerId\x12\x1d\n" +
 	"\n" +

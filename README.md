@@ -4,15 +4,17 @@ NexusGrid is an open-source distributed computing engine designed for parallel w
 
 ## Development Status
 
-NexusGrid is in **Phase 00 (Foundation)**. The repository currently provides:
+NexusGrid has implemented **Phase 02 (Worker Management and Scheduling)** on top of the Phase 01 local execution engine:
 
 - Versioned Protobuf and gRPC communication contracts (`api/nexus/v1/`)
 - Reproducible Protobuf code generation tooling (`scripts/`)
-- Shared domain, workload, and loopback-only configuration boundaries (`internal/`)
-- Executable entrypoints (`cmd/controller`, `cmd/worker`, `cmd/nexus`) supporting `--version` and `--help`
-- Foundation unit tests and GitHub Actions CI configuration (`.github/workflows/ci.yml`)
+- Centralized loopback-only gRPC controller (`cmd/controller`, `internal/controller`)
+- Concurrency-safe worker registry, session heartbeats, and pull-based task scheduler
+- Atomic in-memory state store (`internal/store`) with lease and deadline enforcement
+- Concurrent worker runtime (`cmd/worker`, `internal/worker`) with multi-slot execution and explicit lease renewal
+- Network-enabled `nexus` CLI (`submit`, `get`, `cancel`) alongside `run-local` (`cmd/nexus`)
 
-The runtime scheduler, worker execution engine, gRPC listeners, and persistent storage are planned for subsequent phases and are not yet implemented.
+Phase 03 automatic task redistribution, retry backoff, persistent PostgreSQL storage, TLS/authentication, and remote untrusted workers are not yet implemented.
 
 ## Documentation
 
@@ -20,14 +22,28 @@ The runtime scheduler, worker execution engine, gRPC listeners, and persistent s
 - [Communication Protocol](docs/protocol.md)
 - [Development Setup](docs/development.md)
 
-## Quick Verification
+## Quick Start (Trusted Localhost)
+
+Start the controller, two independent workers, and submit a distributed prime-counting job:
 
 ```powershell
-go test -count=1 -v ./...
-go build ./...
-go run ./cmd/controller --version
-go run ./cmd/worker --version
-go run ./cmd/nexus --version
+# Terminal 1: Controller
+go run ./cmd/controller --listen 127.0.0.1:9090
+
+# Terminal 2: Worker A
+go run ./cmd/worker --controller 127.0.0.1:9090 --id worker-a --slots 1
+
+# Terminal 3: Worker B
+go run ./cmd/worker --controller 127.0.0.1:9090 --id worker-b --slots 1
+
+# Terminal 4: Submit and wait
+go run ./cmd/nexus submit --controller 127.0.0.1:9090 --workload count_primes_v1 --start 1 --end 100000 --chunk-size 25000 --wait
+```
+
+Local-only execution remains available independently:
+
+```powershell
+go run ./cmd/nexus run-local --workload count_primes_v1 --start 1 --end 100000 --chunk-size 25000
 ```
 
 ## License

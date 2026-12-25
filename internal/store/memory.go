@@ -35,6 +35,51 @@ var (
 
 	// ErrInvalidStoreInput is returned when a store operation receives nil or malformed arguments.
 	ErrInvalidStoreInput = errors.New("invalid store input")
+
+	// ErrConflictingRequest is returned when a request_id is reused with different parameters.
+	ErrConflictingRequest = errors.New("conflicting request_id")
+
+	// ErrConflictingRegistration is returned when a registration_id is reused with different parameters.
+	ErrConflictingRegistration = errors.New("conflicting registration_id")
+
+	// ErrResourceLimitExceeded is returned when store capacity limits are reached.
+	ErrResourceLimitExceeded = errors.New("store resource limit exceeded")
+
+	// ErrWorkerNotFound is returned when a worker or session is not registered.
+	ErrWorkerNotFound = errors.New("worker session not found")
+
+	// ErrSessionInactive is returned when a worker session is inactive or expired.
+	ErrSessionInactive = errors.New("worker session inactive")
+
+	// ErrSessionActive is returned when a registration attempts to replace an active worker session.
+	ErrSessionActive = errors.New("worker session already active")
+
+	// ErrSlotOccupied is returned when a worker slot already owns an active attempt.
+	ErrSlotOccupied = errors.New("execution slot occupied")
+
+	// ErrNoAvailableSlots is returned when a worker session has no free execution slots.
+	ErrNoAvailableSlots = errors.New("no available execution slots")
+
+	// ErrConflictingClaim is returned when a claim_id is reused with different parameters.
+	ErrConflictingClaim = errors.New("conflicting claim_id")
+
+	// ErrClaimRevokedOrExpired is returned when replaying a claim for an expired or revoked attempt.
+	ErrClaimRevokedOrExpired = errors.New("claim attempt is no longer active")
+
+	// ErrAttemptNotFound is returned when an attempt ID does not exist.
+	ErrAttemptNotFound = errors.New("attempt not found")
+
+	// ErrAttemptNotActive is returned when an attempt is not active or ownership does not match.
+	ErrAttemptNotActive = errors.New("attempt not active")
+
+	// ErrJobNotActive is returned when a job is not in an active running state.
+	ErrJobNotActive = errors.New("job not active")
+
+	// ErrLeaseExpired is returned when an attempt lease has expired.
+	ErrLeaseExpired = errors.New("task lease expired")
+
+	// ErrAttemptDeadlineExceeded is returned when an attempt hard execution deadline has passed.
+	ErrAttemptDeadlineExceeded = errors.New("attempt deadline exceeded")
 )
 
 // Store defines the narrow persistence contract required by the local execution engine.
@@ -50,24 +95,92 @@ type Store interface {
 	FinalizeJob(id domain.JobID, result domain.JobResult) error
 }
 
-// MemoryStore is a thread-safe, in-memory implementation of Store.
+// StoreLimits bounds volatile in-memory store capacity.
+type StoreLimits struct {
+	MaxJobs                int
+	MaxTotalTasks          int
+	MaxWorkers             int
+	MaxSlotsPerWorker      int
+	MaxRegistrationRecords int
+}
+
+type requestRecord struct {
+	jobID       domain.JobID
+	fingerprint string
+}
+
+type regRecord struct {
+	workerID  domain.WorkerID
+	sessionID domain.SessionID
+	workloads []domain.WorkloadID
+	slots     int32
+}
+
+type slotKey struct {
+	sessionID domain.SessionID
+	slotID    domain.SlotID
+}
+
+type claimRecord struct {
+	workerID  domain.WorkerID
+	sessionID domain.SessionID
+	slotID    domain.SlotID
+	workloads []domain.WorkloadID
+	attemptID domain.AttemptID
+}
+
+// MemoryStore is a thread-safe, in-memory implementation of Store and DistributedStore.
 // All stored state is lost when the hosting process exits.
 type MemoryStore struct {
-	mu       sync.RWMutex
-	jobs     map[domain.JobID]*domain.Job
-	tasks    map[domain.TaskID]*domain.Task
-	jobTasks map[domain.JobID][]domain.TaskID
-	now      func() time.Time
+	mu            sync.RWMutex
+	jobs          map[domain.JobID]*domain.Job
+	tasks         map[domain.TaskID]*domain.Task
+	jobTasks      map[domain.JobID][]domain.TaskID
+	jobOrder      []domain.JobID
+	requestJobs   map[domain.RequestID]requestRecord
+	regRecords    map[domain.RegistrationID]regRecord
+	regOrder      []domain.RegistrationID
+	attempts      map[domain.AttemptID]*domain.Attempt
+	claimAttempts map[domain.ClaimID]claimRecord
+	workers       map[domain.WorkerID]*domain.WorkerSession
+	sessions      map[domain.SessionID]domain.WorkerID
+	slotAttempts  map[slotKey]domain.AttemptID
+	seq           uint64
+	limits        StoreLimits
+	now           func() time.Time
 }
 
 // NewMemoryStore creates an empty, thread-safe in-memory store.
 func NewMemoryStore() *MemoryStore {
+	return NewMemoryStoreWithLimits(StoreLimits{})
+}
+
+// NewMemoryStoreWithLimits creates an empty, thread-safe in-memory store with capacity limits.
+func NewMemoryStoreWithLimits(limits StoreLimits) *MemoryStore {
 	return &MemoryStore{
-		jobs:     make(map[domain.JobID]*domain.Job),
-		tasks:    make(map[domain.TaskID]*domain.Task),
-		jobTasks: make(map[domain.JobID][]domain.TaskID),
-		now:      time.Now,
+		jobs:          make(map[domain.JobID]*domain.Job),
+		tasks:         make(map[domain.TaskID]*domain.Task),
+		jobTasks:      make(map[domain.JobID][]domain.TaskID),
+		requestJobs:   make(map[domain.RequestID]requestRecord),
+		regRecords:    make(map[domain.RegistrationID]regRecord),
+		attempts:      make(map[domain.AttemptID]*domain.Attempt),
+		claimAttempts: make(map[domain.ClaimID]claimRecord),
+		workers:       make(map[domain.WorkerID]*domain.WorkerSession),
+		sessions:      make(map[domain.SessionID]domain.WorkerID),
+		slotAttempts:  make(map[slotKey]domain.AttemptID),
+		limits:        limits,
+		now:           time.Now,
 	}
+}
+
+// SetClock overrides the store clock for deterministic testing.
+func (s *MemoryStore) SetClock(now func() time.Time) {
+	if now == nil {
+		return
+	}
+	s.mu.Lock()
+	s.now = now
+	s.mu.Unlock()
 }
 
 // CreateJob atomically persists a job and all of its tasks.
@@ -83,6 +196,10 @@ func (s *MemoryStore) CreateJob(job *domain.Job, tasks []*domain.Task) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	return s.createJobLocked(job, tasks)
+}
+
+func (s *MemoryStore) createJobLocked(job *domain.Job, tasks []*domain.Task) error {
 	if _, exists := s.jobs[job.ID]; exists {
 		return fmt.Errorf("%w: %q", ErrDuplicateJob, job.ID)
 	}
@@ -90,6 +207,7 @@ func (s *MemoryStore) CreateJob(job *domain.Job, tasks []*domain.Task) error {
 	seenTaskIDs := make(map[domain.TaskID]struct{}, len(tasks))
 	taskIDs := make([]domain.TaskID, 0, len(tasks))
 	clonedTasks := make([]*domain.Task, 0, len(tasks))
+	now := s.now().UTC()
 
 	for _, t := range tasks {
 		if t == nil || t.ID == "" {
@@ -109,7 +227,7 @@ func (s *MemoryStore) CreateJob(job *domain.Job, tasks []*domain.Task) error {
 
 		cp := t.Clone()
 		if cp.CreatedAt.IsZero() {
-			cp.CreatedAt = s.now().UTC()
+			cp.CreatedAt = now
 		}
 		if cp.State == domain.TaskStateUnspecified {
 			cp.State = domain.TaskStatePending
@@ -119,7 +237,10 @@ func (s *MemoryStore) CreateJob(job *domain.Job, tasks []*domain.Task) error {
 
 	jobCopy := job.Clone()
 	if jobCopy.CreatedAt.IsZero() {
-		jobCopy.CreatedAt = s.now().UTC()
+		jobCopy.CreatedAt = now
+	}
+	if jobCopy.UpdatedAt.IsZero() {
+		jobCopy.UpdatedAt = jobCopy.CreatedAt
 	}
 	if jobCopy.State == domain.JobStateUnspecified {
 		jobCopy.State = domain.JobStatePending
@@ -129,6 +250,7 @@ func (s *MemoryStore) CreateJob(job *domain.Job, tasks []*domain.Task) error {
 
 	s.jobs[jobCopy.ID] = jobCopy
 	s.jobTasks[jobCopy.ID] = append([]domain.TaskID(nil), taskIDs...)
+	s.jobOrder = append(s.jobOrder, jobCopy.ID)
 	for _, t := range clonedTasks {
 		s.tasks[t.ID] = t
 	}

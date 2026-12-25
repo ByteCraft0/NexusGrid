@@ -42,6 +42,11 @@ message RegisterWorkerRequest {
   string worker_id = 1;
   repeated string supported_workloads = 2;
   int32 available_slots = 3;
+  // Client-supplied idempotency key for a single registration attempt.
+  // Reusing the same registration_id with identical parameters returns the existing session;
+  // reusing it with conflicting parameters is rejected. A new registration_id for an existing
+  // worker_id deliberately replaces the prior session.
+  string registration_id = 4;
 }
 
 // RegisterWorkerResponse returns the controller-assigned session and timing parameters.
@@ -51,6 +56,7 @@ message RegisterWorkerResponse {
   google.protobuf.Duration heartbeat_interval = 3;
   google.protobuf.Duration lease_duration = 4;
   google.protobuf.Timestamp registered_at = 5;
+  bool deduplicated = 6;
 }
 
 // HeartbeatRequest reports session liveness without renewing task leases.
