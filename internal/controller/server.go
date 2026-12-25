@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"sync"
 	"sync/atomic"
@@ -17,6 +18,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 )
@@ -56,6 +58,13 @@ func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *work
 	}
 
 	applyConfigDefaults(&cfg)
+	if rpSetter, ok := st.(interface {
+		SetRetryPolicy(config.RetryPolicy) error
+	}); ok {
+		if err := rpSetter.SetRetryPolicy(cfg.Retry); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidEngineConfig, err)
+		}
+	}
 
 	workerReg, err := NewWorkerRegistry(st, reg, cfg.SessionTimeout)
 	if err != nil {
@@ -98,6 +107,7 @@ func NewDefaultServer(cfg config.ControllerConfig) (*Server, error) {
 		MaxTotalTasks:     cfg.MaxTotalTasks,
 		MaxWorkers:        cfg.MaxWorkers,
 		MaxSlotsPerWorker: cfg.MaxSlotsPerWorker,
+		RetryPolicy:       cfg.Retry,
 	})
 	return NewServer(cfg, st, reg)
 }
@@ -208,6 +218,12 @@ func (s *Server) runSweeper() {
 	if interval <= 0 || interval > time.Second {
 		interval = time.Second
 	}
+	if s.cfg.SessionTimeout > 0 && s.cfg.SessionTimeout/2 < interval {
+		interval = s.cfg.SessionTimeout / 2
+	}
+	if interval < 10*time.Millisecond {
+		interval = 10 * time.Millisecond
+	}
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
@@ -216,7 +232,13 @@ func (s *Server) runSweeper() {
 		case <-s.stopCh:
 			return
 		case <-ticker.C:
-			s.store.ExpireLeasesAndSessions(s.cfg.SessionTimeout)
+			expiredAttempts, expiredSessions := s.store.ExpireLeasesAndSessions(s.cfg.SessionTimeout)
+			if expiredAttempts > 0 || expiredSessions > 0 {
+				slog.Default().Info("controller sweeper processed expirations",
+					"expired_attempts", expiredAttempts,
+					"expired_sessions", expiredSessions,
+				)
+			}
 		}
 	}
 }
@@ -322,21 +344,75 @@ func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (
 	}, nil
 }
 
+const (
+	defaultGetJobMaxTasks = 512
+	maxGetJobMaxTasks     = 1024
+)
+
 // GetJob returns authoritative job status, progress, and terminal outcome.
 func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexusv1.GetJobResponse, error) {
 	if req == nil || req.GetJobId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "job_id must not be empty")
 	}
-	job, err := s.store.GetJob(domain.JobID(req.GetJobId()))
+	if req.GetTaskOffset() < 0 || req.GetMaxTasks() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "task_offset and max_tasks must be non-negative")
+	}
+
+	jobID := domain.JobID(req.GetJobId())
+	if req.GetSummaryOnly() {
+		job, err := s.store.GetJob(jobID)
+		if err != nil {
+			if errors.Is(err, store.ErrJobNotFound) {
+				return nil, status.Error(codes.NotFound, err.Error())
+			}
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		resp, err := toProtoGetJobResponse(job, nil, nil)
+		if err != nil {
+			return nil, status.Error(codes.Internal, err.Error())
+		}
+		return resp, nil
+	}
+
+	limit := int(req.GetMaxTasks())
+	if limit == 0 {
+		limit = defaultGetJobMaxTasks
+	}
+	if limit > maxGetJobMaxTasks {
+		limit = maxGetJobMaxTasks
+	}
+
+	offset := int(req.GetTaskOffset())
+	job, tasks, atts, nextOffset, truncated, err := s.store.GetJobDetailsPage(jobID, offset, limit)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, status.Error(codes.NotFound, err.Error())
 		}
 		return nil, status.Error(codes.Internal, err.Error())
 	}
-	resp, err := toProtoGetJobResponse(job)
+	resp, err := toProtoGetJobResponse(job, tasks, atts)
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
+	}
+
+	// Guard against exceeding gRPC MaxMessageSize (leave headroom for framing/headers).
+	maxBytes := s.cfg.MaxMessageSize
+	if maxBytes <= 0 {
+		maxBytes = config.DefaultMaxMessageSize
+	}
+	budget := maxBytes - 4096
+	if budget < 1024 {
+		budget = maxBytes
+	}
+	for len(resp.Tasks) > 0 && proto.Size(resp) > budget {
+		newLen := len(resp.Tasks) / 2
+		resp.Tasks = resp.Tasks[:newLen]
+		truncated = true
+		nextOffset = offset + newLen
+	}
+	resp.TasksTruncated = truncated
+	if truncated {
+		resp.NextTaskOffset = int32(nextOffset)
 	}
 	return resp, nil
 }
@@ -462,6 +538,8 @@ func (s *Server) ClaimTask(ctx context.Context, req *nexusv1.ClaimTaskRequest) (
 			errors.Is(err, store.ErrConflictingClaim),
 			errors.Is(err, store.ErrClaimRevokedOrExpired):
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		case errors.Is(err, store.ErrResourceLimitExceeded):
+			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		default:
 			return nil, status.Error(codes.Internal, err.Error())
 		}

@@ -87,7 +87,7 @@ func waitForJobTerminal(t testing.TB, cli nexusv1.JobServiceClient, jobID string
 	deadline := time.Now().Add(timeout)
 	for time.Now().Before(deadline) {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-		resp, err := cli.GetJob(ctx, &nexusv1.GetJobRequest{JobId: jobID})
+		resp, err := cli.GetJob(ctx, &nexusv1.GetJobRequest{JobId: jobID, SummaryOnly: true})
 		cancel()
 		if err == nil {
 			s := resp.GetState()
@@ -97,7 +97,8 @@ func waitForJobTerminal(t testing.TB, cli nexusv1.JobServiceClient, jobID string
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for job %s", jobID)
+	lastResp, _ := cli.GetJob(context.Background(), &nexusv1.GetJobRequest{JobId: jobID})
+	t.Fatalf("timed out waiting for job %s (last=%+v)", jobID, lastResp)
 	return nil
 }
 

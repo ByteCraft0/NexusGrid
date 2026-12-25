@@ -193,6 +193,9 @@ func (x *SubmitJobResponse) GetDeduplicated() bool {
 type GetJobRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	JobId         string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	SummaryOnly   bool                   `protobuf:"varint,2,opt,name=summary_only,json=summaryOnly,proto3" json:"summary_only,omitempty"`
+	TaskOffset    int32                  `protobuf:"varint,3,opt,name=task_offset,json=taskOffset,proto3" json:"task_offset,omitempty"`
+	MaxTasks      int32                  `protobuf:"varint,4,opt,name=max_tasks,json=maxTasks,proto3" json:"max_tasks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -234,6 +237,27 @@ func (x *GetJobRequest) GetJobId() string {
 	return ""
 }
 
+func (x *GetJobRequest) GetSummaryOnly() bool {
+	if x != nil {
+		return x.SummaryOnly
+	}
+	return false
+}
+
+func (x *GetJobRequest) GetTaskOffset() int32 {
+	if x != nil {
+		return x.TaskOffset
+	}
+	return 0
+}
+
+func (x *GetJobRequest) GetMaxTasks() int32 {
+	if x != nil {
+		return x.MaxTasks
+	}
+	return 0
+}
+
 // GetJobResponse returns authoritative job status, progress, and terminal outcome when available.
 type GetJobResponse struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
@@ -249,9 +273,12 @@ type GetJobResponse struct {
 	//
 	//	*GetJobResponse_Result
 	//	*GetJobResponse_Failure
-	Outcome       isGetJobResponse_Outcome `protobuf_oneof:"outcome"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	Outcome        isGetJobResponse_Outcome `protobuf_oneof:"outcome"`
+	Tasks          []*TaskStatus            `protobuf:"bytes,12,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	TasksTruncated bool                     `protobuf:"varint,13,opt,name=tasks_truncated,json=tasksTruncated,proto3" json:"tasks_truncated,omitempty"`
+	NextTaskOffset int32                    `protobuf:"varint,14,opt,name=next_task_offset,json=nextTaskOffset,proto3" json:"next_task_offset,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetJobResponse) Reset() {
@@ -365,6 +392,27 @@ func (x *GetJobResponse) GetFailure() *JobFailure {
 	return nil
 }
 
+func (x *GetJobResponse) GetTasks() []*TaskStatus {
+	if x != nil {
+		return x.Tasks
+	}
+	return nil
+}
+
+func (x *GetJobResponse) GetTasksTruncated() bool {
+	if x != nil {
+		return x.TasksTruncated
+	}
+	return false
+}
+
+func (x *GetJobResponse) GetNextTaskOffset() int32 {
+	if x != nil {
+		return x.NextTaskOffset
+	}
+	return 0
+}
+
 type isGetJobResponse_Outcome interface {
 	isGetJobResponse_Outcome()
 }
@@ -381,6 +429,107 @@ func (*GetJobResponse_Result) isGetJobResponse_Outcome() {}
 
 func (*GetJobResponse_Failure) isGetJobResponse_Outcome() {}
 
+// TaskStatus exposes recovery-aware per-task execution and retry metadata.
+type TaskStatus struct {
+	state            protoimpl.MessageState `protogen:"open.v1"`
+	TaskId           string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	State            TaskState              `protobuf:"varint,2,opt,name=state,proto3,enum=nexus.v1.TaskState" json:"state,omitempty"`
+	AttemptCount     int32                  `protobuf:"varint,3,opt,name=attempt_count,json=attemptCount,proto3" json:"attempt_count,omitempty"`
+	CurrentAttemptId string                 `protobuf:"bytes,4,opt,name=current_attempt_id,json=currentAttemptId,proto3" json:"current_attempt_id,omitempty"`
+	WorkerId         string                 `protobuf:"bytes,5,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	SessionId        string                 `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	RetryReadyAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=retry_ready_at,json=retryReadyAt,proto3" json:"retry_ready_at,omitempty"`
+	LastFailure      *TaskFailure           `protobuf:"bytes,8,opt,name=last_failure,json=lastFailure,proto3" json:"last_failure,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *TaskStatus) Reset() {
+	*x = TaskStatus{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TaskStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TaskStatus) ProtoMessage() {}
+
+func (x *TaskStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TaskStatus.ProtoReflect.Descriptor instead.
+func (*TaskStatus) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *TaskStatus) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *TaskStatus) GetState() TaskState {
+	if x != nil {
+		return x.State
+	}
+	return TaskState_TASK_STATE_UNSPECIFIED
+}
+
+func (x *TaskStatus) GetAttemptCount() int32 {
+	if x != nil {
+		return x.AttemptCount
+	}
+	return 0
+}
+
+func (x *TaskStatus) GetCurrentAttemptId() string {
+	if x != nil {
+		return x.CurrentAttemptId
+	}
+	return ""
+}
+
+func (x *TaskStatus) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *TaskStatus) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *TaskStatus) GetRetryReadyAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.RetryReadyAt
+	}
+	return nil
+}
+
+func (x *TaskStatus) GetLastFailure() *TaskFailure {
+	if x != nil {
+		return x.LastFailure
+	}
+	return nil
+}
+
 // CancelJobRequest requests cancellation of an active or pending job.
 type CancelJobRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -392,7 +541,7 @@ type CancelJobRequest struct {
 
 func (x *CancelJobRequest) Reset() {
 	*x = CancelJobRequest{}
-	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -404,7 +553,7 @@ func (x *CancelJobRequest) String() string {
 func (*CancelJobRequest) ProtoMessage() {}
 
 func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -417,7 +566,7 @@ func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobRequest.ProtoReflect.Descriptor instead.
 func (*CancelJobRequest) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{4}
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CancelJobRequest) GetJobId() string {
@@ -446,7 +595,7 @@ type CancelJobResponse struct {
 
 func (x *CancelJobResponse) Reset() {
 	*x = CancelJobResponse{}
-	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -458,7 +607,7 @@ func (x *CancelJobResponse) String() string {
 func (*CancelJobResponse) ProtoMessage() {}
 
 func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -471,7 +620,7 @@ func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobResponse.ProtoReflect.Descriptor instead.
 func (*CancelJobResponse) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{5}
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CancelJobResponse) GetJobId() string {
@@ -514,9 +663,13 @@ const file_nexus_v1_job_service_proto_rawDesc = "" +
 	"\x05state\x18\x02 \x01(\x0e2\x12.nexus.v1.JobStateR\x05state\x129\n" +
 	"\n" +
 	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12\"\n" +
-	"\fdeduplicated\x18\x04 \x01(\bR\fdeduplicated\"&\n" +
+	"\fdeduplicated\x18\x04 \x01(\bR\fdeduplicated\"\x87\x01\n" +
 	"\rGetJobRequest\x12\x15\n" +
-	"\x06job_id\x18\x01 \x01(\tR\x05jobId\"\xe0\x03\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12!\n" +
+	"\fsummary_only\x18\x02 \x01(\bR\vsummaryOnly\x12\x1f\n" +
+	"\vtask_offset\x18\x03 \x01(\x05R\n" +
+	"taskOffset\x12\x1b\n" +
+	"\tmax_tasks\x18\x04 \x01(\x05R\bmaxTasks\"\xdf\x04\n" +
 	"\x0eGetJobResponse\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x1d\n" +
 	"\n" +
@@ -531,8 +684,22 @@ const file_nexus_v1_job_service_proto_rawDesc = "" +
 	"\fcompleted_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12-\n" +
 	"\x06result\x18\n" +
 	" \x01(\v2\x13.nexus.v1.JobResultH\x00R\x06result\x120\n" +
-	"\afailure\x18\v \x01(\v2\x14.nexus.v1.JobFailureH\x00R\afailureB\t\n" +
-	"\aoutcome\"A\n" +
+	"\afailure\x18\v \x01(\v2\x14.nexus.v1.JobFailureH\x00R\afailure\x12*\n" +
+	"\x05tasks\x18\f \x03(\v2\x14.nexus.v1.TaskStatusR\x05tasks\x12'\n" +
+	"\x0ftasks_truncated\x18\r \x01(\bR\x0etasksTruncated\x12(\n" +
+	"\x10next_task_offset\x18\x0e \x01(\x05R\x0enextTaskOffsetB\t\n" +
+	"\aoutcome\"\xdb\x02\n" +
+	"\n" +
+	"TaskStatus\x12\x17\n" +
+	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12)\n" +
+	"\x05state\x18\x02 \x01(\x0e2\x13.nexus.v1.TaskStateR\x05state\x12#\n" +
+	"\rattempt_count\x18\x03 \x01(\x05R\fattemptCount\x12,\n" +
+	"\x12current_attempt_id\x18\x04 \x01(\tR\x10currentAttemptId\x12\x1b\n" +
+	"\tworker_id\x18\x05 \x01(\tR\bworkerId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x06 \x01(\tR\tsessionId\x12@\n" +
+	"\x0eretry_ready_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\fretryReadyAt\x128\n" +
+	"\flast_failure\x18\b \x01(\v2\x15.nexus.v1.TaskFailureR\vlastFailure\"A\n" +
 	"\x10CancelJobRequest\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x93\x01\n" +
@@ -558,45 +725,52 @@ func file_nexus_v1_job_service_proto_rawDescGZIP() []byte {
 	return file_nexus_v1_job_service_proto_rawDescData
 }
 
-var file_nexus_v1_job_service_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_nexus_v1_job_service_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_nexus_v1_job_service_proto_goTypes = []any{
 	(*SubmitJobRequest)(nil),      // 0: nexus.v1.SubmitJobRequest
 	(*SubmitJobResponse)(nil),     // 1: nexus.v1.SubmitJobResponse
 	(*GetJobRequest)(nil),         // 2: nexus.v1.GetJobRequest
 	(*GetJobResponse)(nil),        // 3: nexus.v1.GetJobResponse
-	(*CancelJobRequest)(nil),      // 4: nexus.v1.CancelJobRequest
-	(*CancelJobResponse)(nil),     // 5: nexus.v1.CancelJobResponse
-	(*CountPrimesParams)(nil),     // 6: nexus.v1.CountPrimesParams
-	(JobState)(0),                 // 7: nexus.v1.JobState
-	(*timestamppb.Timestamp)(nil), // 8: google.protobuf.Timestamp
-	(*JobProgress)(nil),           // 9: nexus.v1.JobProgress
-	(*JobResult)(nil),             // 10: nexus.v1.JobResult
-	(*JobFailure)(nil),            // 11: nexus.v1.JobFailure
+	(*TaskStatus)(nil),            // 4: nexus.v1.TaskStatus
+	(*CancelJobRequest)(nil),      // 5: nexus.v1.CancelJobRequest
+	(*CancelJobResponse)(nil),     // 6: nexus.v1.CancelJobResponse
+	(*CountPrimesParams)(nil),     // 7: nexus.v1.CountPrimesParams
+	(JobState)(0),                 // 8: nexus.v1.JobState
+	(*timestamppb.Timestamp)(nil), // 9: google.protobuf.Timestamp
+	(*JobProgress)(nil),           // 10: nexus.v1.JobProgress
+	(*JobResult)(nil),             // 11: nexus.v1.JobResult
+	(*JobFailure)(nil),            // 12: nexus.v1.JobFailure
+	(TaskState)(0),                // 13: nexus.v1.TaskState
+	(*TaskFailure)(nil),           // 14: nexus.v1.TaskFailure
 }
 var file_nexus_v1_job_service_proto_depIdxs = []int32{
-	6,  // 0: nexus.v1.SubmitJobRequest.count_primes:type_name -> nexus.v1.CountPrimesParams
-	7,  // 1: nexus.v1.SubmitJobResponse.state:type_name -> nexus.v1.JobState
-	8,  // 2: nexus.v1.SubmitJobResponse.created_at:type_name -> google.protobuf.Timestamp
-	7,  // 3: nexus.v1.GetJobResponse.state:type_name -> nexus.v1.JobState
-	9,  // 4: nexus.v1.GetJobResponse.progress:type_name -> nexus.v1.JobProgress
-	8,  // 5: nexus.v1.GetJobResponse.created_at:type_name -> google.protobuf.Timestamp
-	8,  // 6: nexus.v1.GetJobResponse.updated_at:type_name -> google.protobuf.Timestamp
-	8,  // 7: nexus.v1.GetJobResponse.completed_at:type_name -> google.protobuf.Timestamp
-	10, // 8: nexus.v1.GetJobResponse.result:type_name -> nexus.v1.JobResult
-	11, // 9: nexus.v1.GetJobResponse.failure:type_name -> nexus.v1.JobFailure
-	7,  // 10: nexus.v1.CancelJobResponse.state:type_name -> nexus.v1.JobState
-	8,  // 11: nexus.v1.CancelJobResponse.cancelled_at:type_name -> google.protobuf.Timestamp
-	0,  // 12: nexus.v1.JobService.SubmitJob:input_type -> nexus.v1.SubmitJobRequest
-	2,  // 13: nexus.v1.JobService.GetJob:input_type -> nexus.v1.GetJobRequest
-	4,  // 14: nexus.v1.JobService.CancelJob:input_type -> nexus.v1.CancelJobRequest
-	1,  // 15: nexus.v1.JobService.SubmitJob:output_type -> nexus.v1.SubmitJobResponse
-	3,  // 16: nexus.v1.JobService.GetJob:output_type -> nexus.v1.GetJobResponse
-	5,  // 17: nexus.v1.JobService.CancelJob:output_type -> nexus.v1.CancelJobResponse
-	15, // [15:18] is the sub-list for method output_type
-	12, // [12:15] is the sub-list for method input_type
-	12, // [12:12] is the sub-list for extension type_name
-	12, // [12:12] is the sub-list for extension extendee
-	0,  // [0:12] is the sub-list for field type_name
+	7,  // 0: nexus.v1.SubmitJobRequest.count_primes:type_name -> nexus.v1.CountPrimesParams
+	8,  // 1: nexus.v1.SubmitJobResponse.state:type_name -> nexus.v1.JobState
+	9,  // 2: nexus.v1.SubmitJobResponse.created_at:type_name -> google.protobuf.Timestamp
+	8,  // 3: nexus.v1.GetJobResponse.state:type_name -> nexus.v1.JobState
+	10, // 4: nexus.v1.GetJobResponse.progress:type_name -> nexus.v1.JobProgress
+	9,  // 5: nexus.v1.GetJobResponse.created_at:type_name -> google.protobuf.Timestamp
+	9,  // 6: nexus.v1.GetJobResponse.updated_at:type_name -> google.protobuf.Timestamp
+	9,  // 7: nexus.v1.GetJobResponse.completed_at:type_name -> google.protobuf.Timestamp
+	11, // 8: nexus.v1.GetJobResponse.result:type_name -> nexus.v1.JobResult
+	12, // 9: nexus.v1.GetJobResponse.failure:type_name -> nexus.v1.JobFailure
+	4,  // 10: nexus.v1.GetJobResponse.tasks:type_name -> nexus.v1.TaskStatus
+	13, // 11: nexus.v1.TaskStatus.state:type_name -> nexus.v1.TaskState
+	9,  // 12: nexus.v1.TaskStatus.retry_ready_at:type_name -> google.protobuf.Timestamp
+	14, // 13: nexus.v1.TaskStatus.last_failure:type_name -> nexus.v1.TaskFailure
+	8,  // 14: nexus.v1.CancelJobResponse.state:type_name -> nexus.v1.JobState
+	9,  // 15: nexus.v1.CancelJobResponse.cancelled_at:type_name -> google.protobuf.Timestamp
+	0,  // 16: nexus.v1.JobService.SubmitJob:input_type -> nexus.v1.SubmitJobRequest
+	2,  // 17: nexus.v1.JobService.GetJob:input_type -> nexus.v1.GetJobRequest
+	5,  // 18: nexus.v1.JobService.CancelJob:input_type -> nexus.v1.CancelJobRequest
+	1,  // 19: nexus.v1.JobService.SubmitJob:output_type -> nexus.v1.SubmitJobResponse
+	3,  // 20: nexus.v1.JobService.GetJob:output_type -> nexus.v1.GetJobResponse
+	6,  // 21: nexus.v1.JobService.CancelJob:output_type -> nexus.v1.CancelJobResponse
+	19, // [19:22] is the sub-list for method output_type
+	16, // [16:19] is the sub-list for method input_type
+	16, // [16:16] is the sub-list for extension type_name
+	16, // [16:16] is the sub-list for extension extendee
+	0,  // [0:16] is the sub-list for field type_name
 }
 
 func init() { file_nexus_v1_job_service_proto_init() }
@@ -618,7 +792,7 @@ func file_nexus_v1_job_service_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexus_v1_job_service_proto_rawDesc), len(file_nexus_v1_job_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   6,
+			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

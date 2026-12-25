@@ -1,10 +1,10 @@
-# NexusGrid Architecture (Phase 00 Foundation)
+# NexusGrid Architecture (Phase 03 Fault Tolerance & Recovery)
 
 ## Overview
 
 NexusGrid is a controller-based distributed computing engine designed for parallel workload execution, pull-based task scheduling, lease-backed fault tolerance, and typed workload execution.
 
-> **Current status (Phase 00):** Only the Protobuf/gRPC contracts, domain and configuration boundaries, code generation tooling, CI checks, and CLI `--version`/`--help` entrypoints are implemented. The runtime scheduler, worker execution loop, networking listeners, and persistent storage are not implemented yet.
+> **Current status (Phase 03):** The controller (`cmd/controller`), pull-based worker (`cmd/worker`), CLI (`cmd/nexus`), and in-memory `MemoryStore` implement automatic worker-loss recovery, lease/deadline expiration recovery, centralized failure classification, bounded retry policies with deterministic backoff, stale-attempt fencing, and idempotent success/failure reporting. All state remains volatile in-memory; PostgreSQL persistence and controller crash recovery remain Phase 04 scope.
 
 ## Component Boundaries
 
@@ -46,6 +46,13 @@ Workers must never communicate directly with other workers or access authoritati
 1. **Job**: A client-submitted workload identified by `job_id` and deduplicated by `request_id`.
 2. **Task**: A deterministic partition of a job (for example, `count_primes_v1` over `1..100,000` with `chunk_size=25,000` yields 4 tasks).
 3. **Attempt**: A single leased execution of a task by a specific worker session and slot. A task may have multiple sequential attempts across retries or lease expirations, but at most one active attempt at a time.
+
+## Fault Tolerance & Recovery (Phase 03)
+
+- **Centralized failure classification**: `domain.ClassifyFailure` classifies `FailureCodeLeaseExpired`, `FailureCodeWorkerLost`, `FailureCodeDeadlineExceeded`, and explicitly transient `FailureCodeExecutionError` (`Retryable: true`) as bounded-retryable; `FailureCodeInvalidInput`, `FailureCodeCancelled`, `FailureCodeInternal`, permanent `FailureCodeExecutionError`, and unknown codes are non-retryable.
+- **Bounded retry policy**: Prototype defaults are `MaxAttempts = 3` (including initial execution), backoff delays `[1s, 2s]` before attempts 2 and 3, `LeaseDuration = 15s`, `RenewalInterval = 5s`, and `AttemptDeadline = 60s`. Attempt budgets are per-task and never reset on worker reassignment.
+- **Task and attempt transitions**: On recoverable failure or expiry, the active attempt transitions to `failed` or `expired`, its execution slot is released atomically, and the task transitions `leased -> pending` with `RetryReadyAt`. On non-retryable failure or budget exhaustion, the task transitions to `failed`, unfinished sibling tasks are cancelled/revoked, completed sibling results are preserved, and the job transitions to `failed`.
+- **Bounded attempt history**: `MemoryStore` bounds `MaxJobs`, `MaxTotalTasks`, `MaxAttemptHistory` (default `MaxTotalTasks * MaxAttempts` via overflow-safe multiplication), `MaxClaimRecords`, `MaxWorkers`, `MaxSlotsPerWorker`, and `MaxRegistrationRecords`.
 
 ## Security Boundaries
 

@@ -92,6 +92,14 @@ func TestRetryPolicyValidation(t *testing.T) {
 			name:   "non-positive retry delay",
 			policy: RetryPolicy{MaxAttempts: 2, RetryDelays: []time.Duration{0}},
 		},
+		{
+			name:   "exceeds max allowed attempts",
+			policy: RetryPolicy{MaxAttempts: MaxAllowedAttempts + 1, RetryDelays: make([]time.Duration, MaxAllowedAttempts)},
+		},
+		{
+			name:   "exceeds max retry delay",
+			policy: RetryPolicy{MaxAttempts: 2, RetryDelays: []time.Duration{MaxRetryDelay + time.Second}},
+		},
 	}
 
 	for _, tc := range cases {
@@ -100,6 +108,32 @@ func TestRetryPolicyValidation(t *testing.T) {
 				t.Fatal("expected validation error, got nil")
 			}
 		})
+	}
+}
+
+func TestRetryPolicyDelayAndNextRetryAt(t *testing.T) {
+	p := DefaultRetryPolicy()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+	if d, ok := p.DelayForAttempt(0); ok || d != 0 {
+		t.Fatalf("expected (0, false) for attempt 0, got (%s, %v)", d, ok)
+	}
+	if d, ok := p.DelayForAttempt(1); !ok || d != 1*time.Second {
+		t.Fatalf("expected (1s, true) for attempt 1, got (%s, %v)", d, ok)
+	}
+	if d, ok := p.DelayForAttempt(2); !ok || d != 2*time.Second {
+		t.Fatalf("expected (2s, true) for attempt 2, got (%s, %v)", d, ok)
+	}
+	if d, ok := p.DelayForAttempt(3); ok || d != 0 {
+		t.Fatalf("expected (0, false) for exhausted attempt 3, got (%s, %v)", d, ok)
+	}
+
+	next, ok := p.NextRetryAt(now, 1)
+	if !ok || !next.Equal(now.Add(1*time.Second)) {
+		t.Fatalf("expected %s, got %s (ok=%v)", now.Add(1*time.Second), next, ok)
+	}
+	if _, ok := p.NextRetryAt(now, 3); ok {
+		t.Fatal("expected NextRetryAt to return false when budget exhausted")
 	}
 }
 

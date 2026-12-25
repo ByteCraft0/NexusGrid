@@ -7,10 +7,12 @@ package store
 import (
 	"errors"
 	"fmt"
+	"math"
 	"sort"
 	"sync"
 	"time"
 
+	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
 )
 
@@ -102,6 +104,9 @@ type StoreLimits struct {
 	MaxWorkers             int
 	MaxSlotsPerWorker      int
 	MaxRegistrationRecords int
+	MaxAttemptHistory      int
+	MaxClaimRecords        int
+	RetryPolicy            config.RetryPolicy
 }
 
 type requestRecord struct {
@@ -147,6 +152,7 @@ type MemoryStore struct {
 	slotAttempts  map[slotKey]domain.AttemptID
 	seq           uint64
 	limits        StoreLimits
+	retryPolicy   config.RetryPolicy
 	now           func() time.Time
 }
 
@@ -157,6 +163,10 @@ func NewMemoryStore() *MemoryStore {
 
 // NewMemoryStoreWithLimits creates an empty, thread-safe in-memory store with capacity limits.
 func NewMemoryStoreWithLimits(limits StoreLimits) *MemoryStore {
+	policy := limits.RetryPolicy
+	if policy.MaxAttempts == 0 {
+		policy = config.DefaultRetryPolicy()
+	}
 	return &MemoryStore{
 		jobs:          make(map[domain.JobID]*domain.Job),
 		tasks:         make(map[domain.TaskID]*domain.Task),
@@ -169,8 +179,105 @@ func NewMemoryStoreWithLimits(limits StoreLimits) *MemoryStore {
 		sessions:      make(map[domain.SessionID]domain.WorkerID),
 		slotAttempts:  make(map[slotKey]domain.AttemptID),
 		limits:        limits,
+		retryPolicy:   policy,
 		now:           time.Now,
 	}
+}
+
+// SetRetryPolicy updates the store's retry policy after validation.
+func (s *MemoryStore) SetRetryPolicy(policy config.RetryPolicy) error {
+	if err := policy.Validate(); err != nil {
+		return fmt.Errorf("%w: %v", ErrInvalidStoreInput, err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if policy.MaxAttempts > s.retryPolicy.MaxAttempts {
+		reserved := s.reservedRecoveryObligationsLocked(policy.MaxAttempts)
+		if maxAtt := s.maxAttemptHistoryLockedForPolicy(policy); maxAtt > 0 && safeAddInt(len(s.attempts), reserved) > maxAtt {
+			return fmt.Errorf("%w: increasing max_attempts to %d exceeds attempt history capacity (%d)", ErrResourceLimitExceeded, policy.MaxAttempts, maxAtt)
+		}
+		if maxClaims := s.maxClaimRecordsLockedForPolicy(policy); maxClaims > 0 && safeAddInt(len(s.claimAttempts), reserved) > maxClaims {
+			return fmt.Errorf("%w: increasing max_attempts to %d exceeds claim replay capacity (%d)", ErrResourceLimitExceeded, policy.MaxAttempts, maxClaims)
+		}
+	}
+	s.retryPolicy = policy
+	return nil
+}
+
+func safeAddInt(a, b int) int {
+	if a <= 0 {
+		return b
+	}
+	if b <= 0 {
+		return a
+	}
+	if a > math.MaxInt-b {
+		return math.MaxInt
+	}
+	return a + b
+}
+
+func safeMulInt(a, b int) int {
+	if a <= 0 || b <= 0 {
+		return 0
+	}
+	if a > math.MaxInt/b {
+		return math.MaxInt
+	}
+	return a * b
+}
+
+func (s *MemoryStore) maxAttemptHistoryLocked() int {
+	return s.maxAttemptHistoryLockedForPolicy(s.retryPolicy)
+}
+
+func (s *MemoryStore) maxAttemptHistoryLockedForPolicy(policy config.RetryPolicy) int {
+	if s.limits.MaxAttemptHistory > 0 {
+		return s.limits.MaxAttemptHistory
+	}
+	baseTasks := s.limits.MaxTotalTasks
+	if baseTasks <= 0 {
+		baseTasks = config.DefaultMaxTotalTasks
+	}
+	attemptsPerTask := policy.MaxAttempts
+	if attemptsPerTask <= 0 {
+		attemptsPerTask = config.DefaultMaxAttempts
+	}
+	return safeMulInt(baseTasks, attemptsPerTask)
+}
+
+func (s *MemoryStore) maxClaimRecordsLocked() int {
+	return s.maxClaimRecordsLockedForPolicy(s.retryPolicy)
+}
+
+func (s *MemoryStore) maxClaimRecordsLockedForPolicy(policy config.RetryPolicy) int {
+	if s.limits.MaxClaimRecords > 0 {
+		return s.limits.MaxClaimRecords
+	}
+	return s.maxAttemptHistoryLockedForPolicy(policy)
+}
+
+func (s *MemoryStore) reservedRecoveryObligationsLocked(maxAttempts int) int {
+	if maxAttempts <= 0 {
+		return 0
+	}
+	reserved := 0
+	for jid, j := range s.jobs {
+		if j == nil || j.State.IsTerminal() {
+			continue
+		}
+		for _, tid := range s.jobTasks[jid] {
+			t := s.tasks[tid]
+			if t == nil || t.State.IsTerminal() {
+				continue
+			}
+			rem := maxAttempts - int(t.AttemptCount)
+			if rem > 0 {
+				reserved = safeAddInt(reserved, rem)
+			}
+		}
+	}
+	return reserved
 }
 
 // SetClock overrides the store clock for deterministic testing.
@@ -342,6 +449,14 @@ func (s *MemoryStore) TransitionTask(id domain.TaskID, to domain.TaskState, atte
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrTaskNotFound, id)
 	}
+	if task.State == domain.TaskStateLeased && to == domain.TaskStatePending {
+		return fmt.Errorf("%w: %s -> %s is only permitted through authoritative recovery", domain.ErrInvalidStateTransition, task.State, to)
+	}
+	if task.State == domain.TaskStateLeased && task.CurrentAttemptID != "" {
+		if att, exists := s.attempts[task.CurrentAttemptID]; exists && att.State == domain.AttemptStateActive {
+			return fmt.Errorf("%w: cannot bypass active attempt %q via generic TransitionTask", ErrAttemptNotActive, task.CurrentAttemptID)
+		}
+	}
 	if err := domain.ValidateTaskTransition(task.State, to); err != nil {
 		return err
 	}
@@ -472,22 +587,44 @@ func (s *MemoryStore) refreshJobProgressLocked(jobID domain.JobID) {
 		return
 	}
 	taskIDs := s.jobTasks[jobID]
-	tasks := make([]*domain.Task, 0, len(taskIDs))
+	var p domain.JobProgress
 	for _, tid := range taskIDs {
-		if t, exists := s.tasks[tid]; exists {
-			tasks = append(tasks, t)
+		t, exists := s.tasks[tid]
+		if !exists {
+			continue
+		}
+		p.TotalTasks++
+		p.TotalAttempts += t.AttemptCount
+		switch t.State {
+		case domain.TaskStatePending:
+			p.PendingTasks++
+			if t.AttemptCount > 0 {
+				p.RetryingTasks++
+			}
+		case domain.TaskStateLeased:
+			p.LeasedTasks++
+		case domain.TaskStateCompleted:
+			p.CompletedTasks++
+		case domain.TaskStateFailed:
+			p.FailedTasks++
+		case domain.TaskStateCancelled:
+			p.CancelledTasks++
 		}
 	}
-	job.Progress = computeProgress(tasks)
+	job.Progress = p
 }
 
 func computeProgress(tasks []*domain.Task) domain.JobProgress {
 	var p domain.JobProgress
 	p.TotalTasks = int32(len(tasks))
 	for _, t := range tasks {
+		p.TotalAttempts += t.AttemptCount
 		switch t.State {
 		case domain.TaskStatePending:
 			p.PendingTasks++
+			if t.AttemptCount > 0 {
+				p.RetryingTasks++
+			}
 		case domain.TaskStateLeased:
 			p.LeasedTasks++
 		case domain.TaskStateCompleted:

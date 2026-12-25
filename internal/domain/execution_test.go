@@ -88,6 +88,7 @@ func TestTaskStateTransitions(t *testing.T) {
 		{TaskStatePending, TaskStateLeased},
 		{TaskStatePending, TaskStateFailed},
 		{TaskStatePending, TaskStateCancelled},
+		{TaskStateLeased, TaskStatePending},
 		{TaskStateLeased, TaskStateCompleted},
 		{TaskStateLeased, TaskStateFailed},
 		{TaskStateLeased, TaskStateCancelled},
@@ -101,7 +102,6 @@ func TestTaskStateTransitions(t *testing.T) {
 	invalid := [][2]TaskState{
 		{TaskStateUnspecified, TaskStatePending},
 		{TaskStatePending, TaskStateCompleted},
-		{TaskStateLeased, TaskStatePending},
 		{TaskStateCompleted, TaskStateLeased},
 		{TaskStateCompleted, TaskStateFailed},
 		{TaskStateFailed, TaskStatePending},

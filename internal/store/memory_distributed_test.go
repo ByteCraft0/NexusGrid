@@ -363,8 +363,12 @@ func TestMemoryStoreLeaseExpiryTransitionsJobToFailed(t *testing.T) {
 	}
 
 	gotJob, _ := st.GetJob("job-exp")
-	if gotJob.State != domain.JobStateFailed || gotJob.Failure.Code != domain.FailureCodeLeaseExpired {
-		t.Fatalf("expected failed job with lease_expired, got state=%s failure=%+v", gotJob.State, gotJob.Failure)
+	if gotJob.State != domain.JobStateRunning {
+		t.Fatalf("expected running job during retryable lease expiry, got state=%s failure=%+v", gotJob.State, gotJob.Failure)
+	}
+	gotTask, _ := st.GetTask(claim.Task.ID)
+	if gotTask.State != domain.TaskStatePending || gotTask.AttemptCount != 1 || gotTask.RetryReadyAt == nil {
+		t.Fatalf("expected task requeued to pending with backoff, got state=%s attempts=%d retryReady=%v", gotTask.State, gotTask.AttemptCount, gotTask.RetryReadyAt)
 	}
 	gotAtt, _ := st.GetAttempt(claim.Attempt.ID)
 	if gotAtt.State != domain.AttemptStateExpired {
@@ -507,8 +511,8 @@ func TestMemoryStoreValidationAndExpiryEdgeCases(t *testing.T) {
 		TaskID:    claim.Task.ID,
 		AttemptID: claim.Attempt.ID,
 		Result:    workloads.CountPrimesResult{PrimeCount: 1},
-	}); !errors.Is(err, ErrJobNotActive) {
-		t.Fatalf("expected ErrJobNotActive after deadline expiry, got %v", err)
+	}); !errors.Is(err, ErrAttemptDeadlineExceeded) {
+		t.Fatalf("expected ErrAttemptDeadlineExceeded after deadline expiry, got %v", err)
 	}
 }
 
