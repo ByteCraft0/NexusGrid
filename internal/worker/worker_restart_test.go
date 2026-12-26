@@ -65,7 +65,7 @@ func (r *recordingWorkerServer) snapshotRegIDs() []string {
 	return out
 }
 
-func TestNewInstanceIDFallbackOnRandError(t *testing.T) {
+func TestNewInstanceIDFailsClosedOnRandError(t *testing.T) {
 	failRead := func([]byte) (int, error) {
 		return 0, errors.New("entropy unavailable")
 	}
@@ -73,15 +73,27 @@ func TestNewInstanceIDFallbackOnRandError(t *testing.T) {
 		return len(b) - 1, nil
 	}
 
-	id1 := newInstanceID(failRead)
-	id2 := newInstanceID(failRead)
-	id3 := newInstanceID(shortRead)
-
-	if id1 == "" || id2 == "" || id3 == "" {
-		t.Fatalf("expected non-empty fallback instance IDs, got %q, %q, %q", id1, id2, id3)
+	if _, err := newInstanceID(nil); err == nil {
+		t.Fatal("expected error when randRead is nil")
 	}
-	if id1 == id2 || id2 == id3 || id1 == id3 {
-		t.Fatalf("expected unique fallback instance IDs, got %q, %q, %q", id1, id2, id3)
+	if _, err := newInstanceID(failRead); err == nil {
+		t.Fatal("expected error when randRead fails")
+	}
+	if _, err := newInstanceID(shortRead); err == nil {
+		t.Fatal("expected error on short random read")
+	}
+
+	id1, err := newInstanceID(func(b []byte) (int, error) {
+		for i := range b {
+			b[i] = byte(i + 1)
+		}
+		return len(b), nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected error on valid random read: %v", err)
+	}
+	if len(id1) != 32 {
+		t.Fatalf("expected 32-char hex instance ID, got %q", id1)
 	}
 }
 

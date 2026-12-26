@@ -167,6 +167,24 @@ func (s *PostgresStore) IsAuthorityLost() bool {
 }
 
 // Close releases the controller authority lock and closes the connection pool.
+// Ready verifies that the PostgreSQL pool is open, controller authority is intact,
+// the database responds to Ping, and the schema version is compatible.
+func (s *PostgresStore) Ready(ctx context.Context) error {
+	if s.closed.Load() {
+		return errors.New("store closed")
+	}
+	if s.authorityLost.Load() {
+		return store.ErrControllerFenced
+	}
+	if err := s.pool.Ping(ctx); err != nil {
+		return fmt.Errorf("%w: %v", store.ErrDatabaseUnavailable, sanitizePGError(err))
+	}
+	if _, err := CheckSchemaCompatibility(ctx, s.pool); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (s *PostgresStore) Close() error {
 	if s.closed.Swap(true) {
 		return nil

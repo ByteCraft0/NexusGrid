@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: ["main"]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     runs-on: ubuntu-latest
@@ -51,7 +54,7 @@ jobs:
 
       - name: Verify Go formatting
         run: |
-          unformatted="$(gofmt -l .)"
+          unformatted="$(gofmt -l api cmd internal tests)"
           if [[ -n "${unformatted}" ]]; then
             echo "Unformatted Go files:"
             echo "${unformatted}"
@@ -70,16 +73,16 @@ jobs:
           git diff --exit-code api/
 
       - name: Run go vet
-        run: go vet ./...
+        run: go vet ./api/... ./cmd/... ./internal/... ./tests/...
 
       - name: Run tests (with PostgreSQL integration)
         env:
           NEXUSGRID_TEST_DATABASE_URL: postgres://nexusgrid_test:nexusgrid_ci_test_password@127.0.0.1:5432/nexusgrid_test?sslmode=disable
           NEXUSGRID_REQUIRE_POSTGRES_TESTS: "1"
-        run: go test -race -p 1 -count=1 ./...
+        run: go test -race -p 1 -count=1 ./api/... ./cmd/... ./internal/... ./tests/...
 
       - name: Build all packages
-        run: go build ./...
+        run: go build ./api/... ./cmd/... ./internal/... ./tests/...
 
   frontend:
     runs-on: ubuntu-latest

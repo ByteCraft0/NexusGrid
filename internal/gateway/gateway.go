@@ -40,19 +40,20 @@ const (
 
 // Config configures the browser-facing HTTP gateway.
 type Config struct {
-	ListenAddr       string
-	ControllerAddr   string
-	SecurityMode     security.SecurityMode
-	CAFile           string
-	ServerName       string
-	ClientCertFile   string
-	ClientKeyFile    string
-	ObserverCertFile string
-	ObserverKeyFile  string
-	StaticDir        string
-	BootstrapTTL     time.Duration
-	SessionTTL       time.Duration
-	RPCTimeout       time.Duration
+	ListenAddr           string
+	ControllerAddr       string
+	SecurityMode         security.SecurityMode
+	CAFile               string
+	ServerName           string
+	ClientCertFile       string
+	ClientKeyFile        string
+	ObserverCertFile     string
+	ObserverKeyFile      string
+	StaticDir            string
+	AllowNonLoopbackBind bool
+	BootstrapTTL         time.Duration
+	SessionTTL           time.Duration
+	RPCTimeout           time.Duration
 }
 
 // Validate checks that Config is safe for loopback-only operation.
@@ -64,7 +65,7 @@ func (c *Config) Validate() error {
 	if err != nil {
 		return fmt.Errorf("invalid listen address %q: %w", c.ListenAddr, err)
 	}
-	if !isLoopbackHost(host) {
+	if !c.AllowNonLoopbackBind && !isLoopbackHost(host) {
 		return fmt.Errorf("gateway must bind to a loopback address, got %q", host)
 	}
 	if c.ControllerAddr == "" {
@@ -288,6 +289,44 @@ func (g *Gateway) Shutdown(ctx context.Context) error {
 	return err
 }
 
+func (g *Gateway) handleLiveness(w http.ResponseWriter, _ *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":    "ok",
+		"component": "gateway",
+	})
+}
+
+func (g *Gateway) handleReadiness(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+	defer cancel()
+
+	var mgmt nexusv1.ManagementServiceClient
+	switch {
+	case g.observerMgmt != nil:
+		mgmt = g.observerMgmt
+	case g.clientMgmt != nil:
+		mgmt = g.clientMgmt
+	}
+	if mgmt == nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"status":    "not_ready",
+			"component": "gateway",
+		})
+		return
+	}
+	if _, err := mgmt.GetControllerInfo(ctx, &nexusv1.GetControllerInfoRequest{}); err != nil {
+		writeJSON(w, http.StatusServiceUnavailable, map[string]string{
+			"status":    "not_ready",
+			"component": "gateway",
+		})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{
+		"status":    "ready",
+		"component": "gateway",
+	})
+}
+
 func (g *Gateway) securityMiddleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		select {
@@ -333,6 +372,8 @@ func (g *Gateway) securityMiddleware(next http.Handler) http.Handler {
 }
 
 func (g *Gateway) registerRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /healthz", g.handleLiveness)
+	mux.HandleFunc("GET /readyz", g.handleReadiness)
 	mux.HandleFunc("GET /api/health", g.handleHealth)
 	mux.HandleFunc("POST /api/auth/bootstrap", g.handleBootstrap)
 	mux.HandleFunc("GET /api/auth/session", g.handleSessionStatus)

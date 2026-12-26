@@ -209,7 +209,7 @@ func releaseSlotTx(ctx context.Context, tx pgx.Tx, sessionID domain.SessionID, s
 	return nil
 }
 
-func (s *PostgresStore) expireAttemptTx(ctx context.Context, tx pgx.Tx, attemptID domain.AttemptID, now time.Time, code domain.FailureCode, msg string) error {
+func (s *PostgresStore) expireAttemptTx(ctx context.Context, tx pgx.Tx, attemptID domain.AttemptID, now time.Time, code domain.FailureCode, msg string) (bool, error) {
 	var taskID, jobID, sessionID, slotID, stateStr string
 	err := tx.QueryRow(ctx, `
 		SELECT task_id, job_id, session_id, slot_id, state
@@ -219,12 +219,12 @@ func (s *PostgresStore) expireAttemptTx(ctx context.Context, tx pgx.Tx, attemptI
 	`, string(attemptID)).Scan(&taskID, &jobID, &sessionID, &slotID, &stateStr)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return nil
+			return false, nil
 		}
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 	if stateStr != domain.AttemptStateActive.String() {
-		return nil
+		return false, nil
 	}
 
 	classification := domain.ClassifyFailure(&domain.Failure{Code: code, Message: msg})
@@ -245,17 +245,17 @@ func (s *PostgresStore) expireAttemptTx(ctx context.Context, tx pgx.Tx, attemptI
 		    updated_at = $5
 		WHERE attempt_id = $1
 	`, string(attemptID), fc, fm, fr, now.UTC()); err != nil {
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 
 	if err := releaseSlotTx(ctx, tx, domain.SessionID(sessionID), domain.SlotID(slotID), attemptID); err != nil {
-		return err
+		return false, err
 	}
 
 	return s.handleTaskFailureTx(ctx, tx, domain.TaskID(taskID), attemptID, fail, now)
 }
 
-func (s *PostgresStore) handleTaskFailureTx(ctx context.Context, tx pgx.Tx, taskID domain.TaskID, attemptID domain.AttemptID, classified *domain.Failure, now time.Time) error {
+func (s *PostgresStore) handleTaskFailureTx(ctx context.Context, tx pgx.Tx, taskID domain.TaskID, attemptID domain.AttemptID, classified *domain.Failure, now time.Time) (bool, error) {
 	var jobID, taskStateStr string
 	var currentAttemptID *string
 	var attemptCount int32
@@ -267,41 +267,41 @@ func (s *PostgresStore) handleTaskFailureTx(ctx context.Context, tx pgx.Tx, task
 	`, string(taskID)).Scan(&jobID, &taskStateStr, &currentAttemptID, &attemptCount)
 	if err != nil {
 		if err == pgx.ErrNoRows {
-			return nil
+			return false, nil
 		}
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 
 	taskState, err := parseTaskState(taskStateStr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if taskState.IsTerminal() {
-		return refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
+		return false, refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
 	}
 	if currentAttemptID == nil || domain.AttemptID(*currentAttemptID) != attemptID {
-		return refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
+		return false, refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
 	}
 
 	var jobStateStr string
 	if err := tx.QueryRow(ctx, `
 		SELECT state FROM jobs WHERE job_id = $1 FOR UPDATE
 	`, jobID).Scan(&jobStateStr); err != nil {
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 	jobState, err := parseJobState(jobStateStr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if jobState.IsTerminal() {
-		return refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
+		return false, refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
 	}
 
 	fc, fm, fr := failureToNullable(classified)
 	if classified != nil && classified.Retryable {
 		policy, err := lockStorePolicyTx(ctx, tx, false)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if retryAt, ok := policy.NextRetryAt(now, attemptCount); ok {
 			if _, err := tx.Exec(ctx, `
@@ -317,12 +317,12 @@ func (s *PostgresStore) handleTaskFailureTx(ctx context.Context, tx pgx.Tx, task
 				    failure_retryable = NULL
 				WHERE task_id = $1
 			`, string(taskID), retryAt.UTC(), fc, fm, fr); err != nil {
-				return mapPGError(err)
+				return false, mapPGError(err)
 			}
 			if _, err := tx.Exec(ctx, `UPDATE jobs SET updated_at = $2 WHERE job_id = $1`, jobID, now.UTC()); err != nil {
-				return mapPGError(err)
+				return false, mapPGError(err)
 			}
-			return refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
+			return false, refreshJobProgressTx(ctx, tx, domain.JobID(jobID))
 		}
 	}
 
@@ -341,23 +341,23 @@ func (s *PostgresStore) handleTaskFailureTx(ctx context.Context, tx pgx.Tx, task
 		    completed_at = $5
 		WHERE task_id = $1
 	`, string(taskID), fc, fm, fr, now.UTC()); err != nil {
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 
 	return failJobAndRevokeRemainingTx(ctx, tx, domain.JobID(jobID), now, classified)
 }
 
-func failJobAndRevokeRemainingTx(ctx context.Context, tx pgx.Tx, jobID domain.JobID, now time.Time, failure *domain.Failure) error {
+func failJobAndRevokeRemainingTx(ctx context.Context, tx pgx.Tx, jobID domain.JobID, now time.Time, failure *domain.Failure) (bool, error) {
 	var jobStateStr string
 	if err := tx.QueryRow(ctx, `SELECT state FROM jobs WHERE job_id = $1 FOR UPDATE`, string(jobID)).Scan(&jobStateStr); err != nil {
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 	jobState, err := parseJobState(jobStateStr)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if jobState.IsTerminal() {
-		return refreshJobProgressTx(ctx, tx, jobID)
+		return false, refreshJobProgressTx(ctx, tx, jobID)
 	}
 
 	revokeFail := &domain.Failure{
@@ -373,7 +373,7 @@ func failJobAndRevokeRemainingTx(ctx context.Context, tx pgx.Tx, jobID domain.Jo
 		FOR UPDATE
 	`, string(jobID))
 	if err != nil {
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 	type pendingTask struct {
 		taskID    string
@@ -385,20 +385,20 @@ func failJobAndRevokeRemainingTx(ctx context.Context, tx pgx.Tx, jobID domain.Jo
 		var pt pendingTask
 		if err := rows.Scan(&pt.taskID, &pt.state, &pt.attemptID); err != nil {
 			rows.Close()
-			return mapPGError(err)
+			return false, mapPGError(err)
 		}
 		toCancel = append(toCancel, pt)
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
 	rows.Close()
 
 	for _, pt := range toCancel {
 		if pt.state == domain.TaskStateLeased.String() && pt.attemptID != nil {
 			if err := revokeAttemptTx(ctx, tx, domain.AttemptID(*pt.attemptID), now, revokeFail); err != nil {
-				return err
+				return false, err
 			}
 		}
 		if _, err := tx.Exec(ctx, `
@@ -411,7 +411,7 @@ func failJobAndRevokeRemainingTx(ctx context.Context, tx pgx.Tx, jobID domain.Jo
 			    completed_at = $5
 			WHERE task_id = $1
 		`, pt.taskID, rc, rm, rr, now.UTC()); err != nil {
-			return mapPGError(err)
+			return false, mapPGError(err)
 		}
 	}
 
@@ -426,9 +426,9 @@ func failJobAndRevokeRemainingTx(ctx context.Context, tx pgx.Tx, jobID domain.Jo
 		    completed_at = $5
 		WHERE job_id = $1
 	`, string(jobID), fc, fm, fr, now.UTC()); err != nil {
-		return mapPGError(err)
+		return false, mapPGError(err)
 	}
-	return refreshJobProgressTx(ctx, tx, jobID)
+	return true, refreshJobProgressTx(ctx, tx, jobID)
 }
 
 func revokeAttemptTx(ctx context.Context, tx pgx.Tx, attemptID domain.AttemptID, now time.Time, failure *domain.Failure) error {
@@ -584,7 +584,7 @@ func validateActiveSessionTx(ctx context.Context, tx pgx.Tx, principalID domain.
 		`, string(principalID), string(workerID)); err != nil {
 			return nil, time.Time{}, mapPGError(err)
 		}
-		if _, err := s.expireSessionAttemptsTx(ctx, tx, sessionID, now, "worker session timed out"); err != nil {
+		if _, _, err := s.expireSessionAttemptsTx(ctx, tx, sessionID, now, "worker session timed out"); err != nil {
 			return nil, time.Time{}, err
 		}
 		return nil, time.Time{}, fmt.Errorf("%w: session %q timed out", store.ErrSessionInactive, sessionID)
@@ -603,7 +603,7 @@ func validateActiveSessionTx(ctx context.Context, tx pgx.Tx, principalID domain.
 	}, now, nil
 }
 
-func (s *PostgresStore) expireSessionAttemptsTx(ctx context.Context, tx pgx.Tx, sessionID domain.SessionID, now time.Time, msg string) (int, error) {
+func (s *PostgresStore) expireSessionAttemptsTx(ctx context.Context, tx pgx.Tx, sessionID domain.SessionID, now time.Time, msg string) (int, int, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT attempt_id
 		FROM attempts
@@ -611,29 +611,34 @@ func (s *PostgresStore) expireSessionAttemptsTx(ctx context.Context, tx pgx.Tx, 
 		FOR UPDATE
 	`, string(sessionID))
 	if err != nil {
-		return 0, mapPGError(err)
+		return 0, 0, mapPGError(err)
 	}
 	var attIDs []domain.AttemptID
 	for rows.Next() {
 		var id string
 		if err := rows.Scan(&id); err != nil {
 			rows.Close()
-			return 0, mapPGError(err)
+			return 0, 0, mapPGError(err)
 		}
 		attIDs = append(attIDs, domain.AttemptID(id))
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, mapPGError(err)
+		return 0, 0, mapPGError(err)
 	}
 	rows.Close()
 
 	expired := 0
+	failedJobs := 0
 	for _, aid := range attIDs {
-		if err := s.expireAttemptTx(ctx, tx, aid, now, domain.FailureCodeWorkerLost, msg); err != nil {
-			return expired, err
+		fj, err := s.expireAttemptTx(ctx, tx, aid, now, domain.FailureCodeWorkerLost, msg)
+		if err != nil {
+			return expired, failedJobs, err
+		}
+		if fj {
+			failedJobs++
 		}
 		expired++
 	}
-	return expired, nil
+	return expired, failedJobs, nil
 }

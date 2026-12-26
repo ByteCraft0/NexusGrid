@@ -1,9 +1,13 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ByteCraft0/NexusGrid/internal/security"
 )
 
 func TestDefaultControllerConfig(t *testing.T) {
@@ -197,5 +201,100 @@ func TestStoreBackendAndDatabaseConfigValidation(t *testing.T) {
 	sanitized := SanitizeDatabaseURL(cfg.Database.URL)
 	if strings.Contains(sanitized, secret) || !strings.Contains(sanitized, "REDACTED") {
 		t.Fatalf("SanitizeDatabaseURL did not redact password: %q", sanitized)
+	}
+}
+
+func TestProductionProfileValidation(t *testing.T) {
+	dir := t.TempDir()
+	ca := filepath.Join(dir, "ca.crt")
+	cert := filepath.Join(dir, "ctrl.crt")
+	key := filepath.Join(dir, "ctrl.key")
+	for _, p := range []string{ca, cert, key} {
+		if err := os.WriteFile(p, []byte("placeholder"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	validProd := func() ControllerConfig {
+		cfg := DefaultControllerConfig()
+		cfg.Profile = ProfileProduction
+		cfg.ListenAddr = "0.0.0.0:9090"
+		cfg.StoreBackend = StoreBackendPostgres
+		cfg.Database.URL = "postgres://nexusgrid_app:pass@127.0.0.1:5432/nexusgrid?sslmode=disable"
+		cfg.SecurityMode = security.SecurityModeMTLS
+		cfg.TLS = security.TLSConfig{CAFile: ca, CertFile: cert, KeyFile: key}
+		return cfg
+	}
+
+	if err := validProd().Validate(); err != nil {
+		t.Fatalf("expected valid production config, got: %v", err)
+	}
+
+	// Reject memory store in production.
+	cfg := validProd()
+	cfg.StoreBackend = StoreBackendMemory
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected production profile with memory store to be rejected")
+	}
+
+	// Reject loopback security mode in production.
+	cfg = validProd()
+	cfg.SecurityMode = security.SecurityModeLoopback
+	cfg.ListenAddr = "127.0.0.1:9090"
+	cfg.TLS = security.TLSConfig{}
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected production profile with loopback security mode to be rejected")
+	}
+
+	// Reject implicit (empty) security mode in production.
+	cfg = validProd()
+	cfg.SecurityMode = ""
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected production profile with empty security mode to be rejected")
+	}
+
+	// Reject unknown profile.
+	cfg = DefaultControllerConfig()
+	cfg.Profile = "staging-unknown"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected unknown profile to be rejected")
+	}
+}
+
+func TestControllerLimitsAndTimeoutsValidation(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*ControllerConfig)
+	}{
+		{"zero session timeout", func(c *ControllerConfig) { c.SessionTimeout = 0 }},
+		{"zero call timeout", func(c *ControllerConfig) { c.CallTimeout = 0 }},
+		{"zero shutdown timeout", func(c *ControllerConfig) { c.ShutdownTimeout = 0 }},
+		{"zero max message size", func(c *ControllerConfig) { c.MaxMessageSize = 0 }},
+		{"zero max concurrent streams", func(c *ControllerConfig) { c.MaxConcurrentStreams = 0 }},
+		{"zero max concurrent requests", func(c *ControllerConfig) { c.MaxConcurrentRequests = 0 }},
+		{"zero max jobs", func(c *ControllerConfig) { c.MaxJobs = 0 }},
+		{"zero max total tasks", func(c *ControllerConfig) { c.MaxTotalTasks = 0 }},
+		{"zero max workers", func(c *ControllerConfig) { c.MaxWorkers = 0 }},
+		{"zero max slots per worker", func(c *ControllerConfig) { c.MaxSlotsPerWorker = 0 }},
+		{"negative db conn lifetime", func(c *ControllerConfig) {
+			c.StoreBackend = StoreBackendPostgres
+			c.Database.URL = "postgres://u:p@127.0.0.1:5432/db"
+			c.Database.MaxConnLifetime = -1 * time.Second
+		}},
+		{"negative db conn idle time", func(c *ControllerConfig) {
+			c.StoreBackend = StoreBackendPostgres
+			c.Database.URL = "postgres://u:p@127.0.0.1:5432/db"
+			c.Database.MaxConnIdleTime = -1 * time.Second
+		}},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultControllerConfig()
+			tc.mutate(&cfg)
+			if err := cfg.Validate(); err == nil {
+				t.Fatalf("expected validation error for %s", tc.name)
+			}
+		})
 	}
 }

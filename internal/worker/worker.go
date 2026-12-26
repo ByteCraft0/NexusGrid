@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -86,8 +87,14 @@ type Worker struct {
 	instanceID string
 	claimSeq   atomic.Uint64
 	regSeq     atomic.Uint64
+	ready      atomic.Bool
 	dialOpts   []grpc.DialOption
 	now        func() time.Time
+}
+
+// Ready reports whether the worker currently holds an active registered controller session.
+func (w *Worker) Ready() bool {
+	return w.ready.Load()
 }
 
 // New constructs a Worker with the given configuration and workload registry.
@@ -116,25 +123,33 @@ func New(cfg Config, reg *workloads.Registry, extraDialOpts ...grpc.DialOption) 
 		cfg.MaxMessageSize = config.DefaultMaxMessageSize
 	}
 
+	instanceID, err := newInstanceID(rand.Read)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidWorkerConfig, err)
+	}
+
 	return &Worker{
 		cfg:        cfg,
 		workloads:  reg,
-		instanceID: newInstanceID(rand.Read),
+		instanceID: instanceID,
 		dialOpts:   extraDialOpts,
 		now:        time.Now,
 	}, nil
 }
 
-var fallbackInstanceSeq atomic.Uint64
-
-func newInstanceID(randRead func([]byte) (int, error)) string {
-	var randBuf [8]byte
-	if randRead != nil {
-		if n, err := randRead(randBuf[:]); err == nil && n == len(randBuf) {
-			return hex.EncodeToString(randBuf[:])
-		}
+func newInstanceID(randRead func([]byte) (int, error)) (string, error) {
+	if randRead == nil {
+		return "", errors.New("cryptographic random source is required for worker instance ID")
 	}
-	return fmt.Sprintf("fb-%d-%d", time.Now().UnixNano(), fallbackInstanceSeq.Add(1))
+	var randBuf [16]byte
+	n, err := randRead(randBuf[:])
+	if err != nil {
+		return "", fmt.Errorf("generate worker instance ID: %w", err)
+	}
+	if n != len(randBuf) {
+		return "", fmt.Errorf("generate worker instance ID: short random read (%d/%d bytes)", n, len(randBuf))
+	}
+	return hex.EncodeToString(randBuf[:]), nil
 }
 
 func (w *Worker) nowTime() time.Time {
@@ -197,13 +212,25 @@ func (w *Worker) Run(ctx context.Context) error {
 		}
 
 		sessionCtx, cancelSession := context.WithCancel(ctx)
+		w.ready.Store(true)
+		slog.Default().Info("worker session established",
+			"worker_id", string(w.cfg.WorkerID),
+			"session_id", regResp.GetSessionId(),
+			"slots", w.cfg.Slots,
+		)
 		sessionErr := w.runSession(sessionCtx, client, regResp)
+		w.ready.Store(false)
 		cancelSession()
 
 		if ctx.Err() != nil {
 			return nil
 		}
 		if sessionErr != nil {
+			slog.Default().Warn("worker session ended; reconnecting",
+				"worker_id", string(w.cfg.WorkerID),
+				"session_id", regResp.GetSessionId(),
+				"error", sessionErr.Error(),
+			)
 			if !sleepWithContext(ctx, w.cfg.ReconnectBackoff) {
 				return nil
 			}

@@ -5,7 +5,8 @@ import (
 	"io"
 )
 
-const Version = "0.0.0-dev"
+// Version is overridden at release build time via -ldflags "-X github.com/ByteCraft0/NexusGrid/internal/buildinfo.Version=v1.0.0".
+var Version = "0.0.0-dev"
 
 func Run(component string, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 1 {

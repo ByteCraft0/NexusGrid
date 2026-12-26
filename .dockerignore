@@ -1,0 +1,16 @@
+.git
+.github
+.env
+.env.*
+!.env.example
+*.exe
+*.test
+*.out
+*.log
+certs/
+web/node_modules
+web/dist
+sdk/python/.venv
+sdk/python/dist
+sdk/python/*.egg-info
+sdk/python/.pytest_cache

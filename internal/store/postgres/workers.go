@@ -184,7 +184,7 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 		}
 
 		if exists {
-			if _, err := s.expireSessionAttemptsTx(ctx, tx, domain.SessionID(oldSessionID), now, "worker re-registered new session"); err != nil {
+			if _, _, err := s.expireSessionAttemptsTx(ctx, tx, domain.SessionID(oldSessionID), now, "worker re-registered new session"); err != nil {
 				return err
 			}
 			if _, err := tx.Exec(ctx, `DELETE FROM worker_slots WHERE session_id = $1`, oldSessionID); err != nil {
@@ -333,29 +333,37 @@ func (s *PostgresStore) HeartbeatForPrincipal(principalID domain.PrincipalID, wo
 
 // ExpireLeasesAndSessions revokes expired active leases/deadlines and marks timed-out worker sessions inactive.
 func (s *PostgresStore) ExpireLeasesAndSessions(sessionTimeout time.Duration) (int, int) {
-	var expiredAttempts, expiredSessions int
+	ea, es, _ := s.ExpireLeasesAndSessionsWithOutcomes(sessionTimeout)
+	return ea, es
+}
+
+// ExpireLeasesAndSessionsWithOutcomes revokes expired active leases/deadlines, marks timed-out worker sessions inactive,
+// and returns the count of jobs that transitioned to the failed state on commit.
+func (s *PostgresStore) ExpireLeasesAndSessionsWithOutcomes(sessionTimeout time.Duration) (int, int, int) {
+	var expiredAttempts, expiredSessions, failedJobs int
 	err := s.withAuthTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
-		ea, es, err := s.expireLeasesAndSessionsTx(ctx, tx, sessionTimeout)
+		ea, es, fj, err := s.expireLeasesAndSessionsTx(ctx, tx, sessionTimeout)
 		if err != nil {
 			return err
 		}
 		expiredAttempts = ea
 		expiredSessions = es
+		failedJobs = fj
 		return nil
 	})
 	if err != nil {
-		return 0, 0
+		return 0, 0, 0
 	}
-	return expiredAttempts, expiredSessions
+	return expiredAttempts, expiredSessions, failedJobs
 }
 
-func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx, sessionTimeout time.Duration) (int, int, error) {
+func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx, sessionTimeout time.Duration) (int, int, int, error) {
 	if _, err := lockStorePolicyTx(ctx, tx, false); err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 	now, err := dbNowTx(ctx, tx)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, 0, err
 	}
 
 	rows, err := tx.Query(ctx, `
@@ -368,7 +376,7 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 		FOR UPDATE OF a
 	`, now)
 	if err != nil {
-		return 0, 0, mapPGError(err)
+		return 0, 0, 0, mapPGError(err)
 	}
 	type expTarget struct {
 		attemptID    domain.AttemptID
@@ -381,7 +389,7 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 		var hd, le time.Time
 		if err := rows.Scan(&aid, &hd, &le); err != nil {
 			rows.Close()
-			return 0, 0, mapPGError(err)
+			return 0, 0, 0, mapPGError(err)
 		}
 		targets = append(targets, expTarget{
 			attemptID:    domain.AttemptID(aid),
@@ -391,7 +399,7 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 	}
 	if err := rows.Err(); err != nil {
 		rows.Close()
-		return 0, 0, mapPGError(err)
+		return 0, 0, 0, mapPGError(err)
 	}
 	rows.Close()
 
@@ -399,20 +407,29 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 	if len(targets) > 0 {
 		now, err = dbNowTx(ctx, tx)
 		if err != nil {
-			return 0, 0, err
+			return 0, 0, 0, err
 		}
 	}
 
 	expiredAttempts := 0
+	failedJobs := 0
 	for _, t := range targets {
 		if !now.Before(t.hardDeadline) {
-			if err := s.expireAttemptTx(ctx, tx, t.attemptID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
-				return expiredAttempts, 0, err
+			fj, err := s.expireAttemptTx(ctx, tx, t.attemptID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded")
+			if err != nil {
+				return expiredAttempts, 0, failedJobs, err
+			}
+			if fj {
+				failedJobs++
 			}
 			expiredAttempts++
 		} else if !now.Before(t.leaseExpires) {
-			if err := s.expireAttemptTx(ctx, tx, t.attemptID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
-				return expiredAttempts, 0, err
+			fj, err := s.expireAttemptTx(ctx, tx, t.attemptID, now, domain.FailureCodeLeaseExpired, "task lease expired")
+			if err != nil {
+				return expiredAttempts, 0, failedJobs, err
+			}
+			if fj {
+				failedJobs++
 			}
 			expiredAttempts++
 		}
@@ -429,7 +446,7 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 			FOR UPDATE
 		`, cutoff)
 		if err != nil {
-			return expiredAttempts, 0, mapPGError(err)
+			return expiredAttempts, 0, failedJobs, mapPGError(err)
 		}
 		type sessTarget struct {
 			principalID     string
@@ -443,20 +460,20 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 			var hb time.Time
 			if err := sRows.Scan(&pid, &wid, &sid, &hb); err != nil {
 				sRows.Close()
-				return expiredAttempts, expiredSessions, mapPGError(err)
+				return expiredAttempts, expiredSessions, failedJobs, mapPGError(err)
 			}
 			sessTargets = append(sessTargets, sessTarget{principalID: pid, workerID: wid, sessionID: domain.SessionID(sid), lastHeartbeatAt: hb.UTC()})
 		}
 		if err := sRows.Err(); err != nil {
 			sRows.Close()
-			return expiredAttempts, expiredSessions, mapPGError(err)
+			return expiredAttempts, expiredSessions, failedJobs, mapPGError(err)
 		}
 		sRows.Close()
 
 		if len(sessTargets) > 0 {
 			now, err = dbNowTx(ctx, tx)
 			if err != nil {
-				return expiredAttempts, expiredSessions, err
+				return expiredAttempts, expiredSessions, failedJobs, err
 			}
 		}
 
@@ -465,16 +482,17 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 				continue
 			}
 			if _, err := tx.Exec(ctx, `UPDATE worker_sessions SET status = 'inactive' WHERE principal_id = $1 AND worker_id = $2`, st.principalID, st.workerID); err != nil {
-				return expiredAttempts, expiredSessions, mapPGError(err)
+				return expiredAttempts, expiredSessions, failedJobs, mapPGError(err)
 			}
 			expiredSessions++
-			ea, err := s.expireSessionAttemptsTx(ctx, tx, st.sessionID, now, "worker session expired")
+			ea, fj, err := s.expireSessionAttemptsTx(ctx, tx, st.sessionID, now, "worker session expired")
 			if err != nil {
-				return expiredAttempts, expiredSessions, err
+				return expiredAttempts, expiredSessions, failedJobs, err
 			}
 			expiredAttempts += ea
+			failedJobs += fj
 		}
 	}
 
-	return expiredAttempts, expiredSessions, nil
+	return expiredAttempts, expiredSessions, failedJobs, nil
 }

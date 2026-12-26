@@ -2,16 +2,21 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
+	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/ByteCraft0/NexusGrid/internal/buildinfo"
 	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
+	"github.com/ByteCraft0/NexusGrid/internal/observability"
 	"github.com/ByteCraft0/NexusGrid/internal/security"
 	"github.com/ByteCraft0/NexusGrid/internal/worker"
 	"github.com/ByteCraft0/NexusGrid/internal/workloads"
@@ -36,6 +41,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		controllerAddr string
 		workerID       string
 		slots          int
+		healthListen   string
 		tlsCA          string
 		tlsCert        string
 		tlsKey         string
@@ -44,6 +50,7 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Controller gRPC address")
 	fs.StringVar(&workerID, "id", defaultID, "Unique worker identifier (must match certificate identity in mTLS mode)")
 	fs.IntVar(&slots, "slots", 1, "Number of concurrent execution slots")
+	fs.StringVar(&healthListen, "health-listen", os.Getenv("NEXUSGRID_WORKER_HEALTH_LISTEN"), "Optional HTTP listen address for worker /healthz and /readyz")
 	fs.StringVar(&tlsCA, "tls-ca", os.Getenv("NEXUSGRID_TLS_CA"), "Path to CA certificate bundle")
 	fs.StringVar(&tlsCert, "tls-cert", os.Getenv("NEXUSGRID_TLS_CERT"), "Path to worker TLS certificate")
 	fs.StringVar(&tlsKey, "tls-key", os.Getenv("NEXUSGRID_TLS_KEY"), "Path to worker TLS private key")
@@ -99,17 +106,41 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		}
 	}
 
+	observability.ConfigureDefaultLogger(stdout)
+
 	w, err := worker.New(cfg, reg)
 	if err != nil {
 		fmt.Fprintf(stderr, "worker: invalid configuration: %v\n", err)
 		return 2
 	}
 
+	var healthSrv *http.Server
+	if healthListen != "" {
+		var hLis net.Listener
+		healthSrv, hLis, err = observability.StartOpsServer(healthListen, observability.NewOpsHandler("worker", func(context.Context) error {
+			if !w.Ready() {
+				return errors.New("worker session not active")
+			}
+			return nil
+		}, nil))
+		if err != nil {
+			fmt.Fprintf(stderr, "worker: failed to start health server on %s: %v\n", healthListen, err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "NexusGrid worker health endpoint listening on http://%s (/healthz, /readyz)\n", hLis.Addr().String())
+	}
+
 	fmt.Fprintf(stdout, "NexusGrid worker %s (id=%s, slots=%d) connecting to %s\n",
 		buildinfo.Version, cfg.WorkerID, cfg.Slots, cfg.ControllerAddr)
 
-	if err := w.Run(ctx); err != nil {
-		fmt.Fprintf(stderr, "worker: fatal error: %v\n", err)
+	runErr := w.Run(ctx)
+	if healthSrv != nil {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		_ = healthSrv.Shutdown(shutCtx)
+		cancel()
+	}
+	if runErr != nil {
+		fmt.Fprintf(stderr, "worker: fatal error: %v\n", runErr)
 		return 1
 	}
 
