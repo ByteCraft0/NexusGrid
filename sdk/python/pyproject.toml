@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=75.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "nexusgrid-sdk"
+version = "0.6.0"
+description = "Typed Python gRPC SDK for the NexusGrid distributed computing engine"
+readme = "README.md"
+requires-python = ">=3.11"
+license = "Apache-2.0"
+authors = [{ name = "NexusGrid Contributors" }]
+dependencies = [
+  "grpcio>=1.70.0,<2.0.0",
+  "protobuf>=5.29.0,<8.0.0",
+]
+
+[project.optional-dependencies]
+dev = [
+  "grpcio-tools>=1.70.0,<2.0.0",
+  "pytest>=8.0.0",
+  "build>=1.2.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

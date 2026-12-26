@@ -2,6 +2,8 @@ package worker
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"strings"
@@ -79,12 +81,13 @@ func (c Config) Validate() error {
 // Worker connects to the controller over gRPC, maintains a session, claims compatible tasks
 // across concurrent execution slots, renews leases, and reports typed results.
 type Worker struct {
-	cfg       Config
-	workloads *workloads.Registry
-	claimSeq  atomic.Uint64
-	regSeq    atomic.Uint64
-	dialOpts  []grpc.DialOption
-	now       func() time.Time
+	cfg        Config
+	workloads  *workloads.Registry
+	instanceID string
+	claimSeq   atomic.Uint64
+	regSeq     atomic.Uint64
+	dialOpts   []grpc.DialOption
+	now        func() time.Time
 }
 
 // New constructs a Worker with the given configuration and workload registry.
@@ -114,11 +117,24 @@ func New(cfg Config, reg *workloads.Registry, extraDialOpts ...grpc.DialOption) 
 	}
 
 	return &Worker{
-		cfg:       cfg,
-		workloads: reg,
-		dialOpts:  extraDialOpts,
-		now:       time.Now,
+		cfg:        cfg,
+		workloads:  reg,
+		instanceID: newInstanceID(rand.Read),
+		dialOpts:   extraDialOpts,
+		now:        time.Now,
 	}, nil
+}
+
+var fallbackInstanceSeq atomic.Uint64
+
+func newInstanceID(randRead func([]byte) (int, error)) string {
+	var randBuf [8]byte
+	if randRead != nil {
+		if n, err := randRead(randBuf[:]); err == nil && n == len(randBuf) {
+			return hex.EncodeToString(randBuf[:])
+		}
+	}
+	return fmt.Sprintf("fb-%d-%d", time.Now().UnixNano(), fallbackInstanceSeq.Add(1))
 }
 
 func (w *Worker) nowTime() time.Time {
@@ -202,7 +218,7 @@ func (w *Worker) registerWithRetry(ctx context.Context, client nexusv1.WorkerSer
 	for i, wid := range w.cfg.SupportedWorkloads {
 		supported[i] = string(wid)
 	}
-	registrationID := fmt.Sprintf("%s-reg-%d", w.cfg.WorkerID, w.regSeq.Add(1))
+	registrationID := fmt.Sprintf("%s-reg-%s-%d", w.cfg.WorkerID, w.instanceID, w.regSeq.Add(1))
 
 	for {
 		callCtx, cancel := context.WithTimeout(ctx, w.cfg.CallTimeout)

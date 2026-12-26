@@ -14,15 +14,31 @@ import (
 
 // rpcRolePolicy defines the strict RBAC authorization matrix for all controller RPCs.
 // Any RPC method absent from this map is denied by default (fail closed).
-var rpcRolePolicy = map[string]security.Role{
-	"/nexus.v1.JobService/SubmitJob":         security.RoleClient,
-	"/nexus.v1.JobService/GetJob":            security.RoleClient,
-	"/nexus.v1.JobService/CancelJob":         security.RoleClient,
-	"/nexus.v1.WorkerService/RegisterWorker": security.RoleWorker,
-	"/nexus.v1.WorkerService/Heartbeat":      security.RoleWorker,
-	"/nexus.v1.WorkerService/ClaimTask":      security.RoleWorker,
-	"/nexus.v1.WorkerService/RenewLease":     security.RoleWorker,
-	"/nexus.v1.WorkerService/ReportResult":   security.RoleWorker,
+var rpcRolePolicy = map[string][]security.Role{
+	"/nexus.v1.JobService/SubmitJob":                  {security.RoleClient},
+	"/nexus.v1.JobService/GetJob":                     {security.RoleClient},
+	"/nexus.v1.JobService/CancelJob":                  {security.RoleClient},
+	"/nexus.v1.JobService/ListJobs":                   {security.RoleClient},
+	"/nexus.v1.JobService/ListClientActivity":         {security.RoleClient},
+	"/nexus.v1.WorkerService/RegisterWorker":          {security.RoleWorker},
+	"/nexus.v1.WorkerService/Heartbeat":               {security.RoleWorker},
+	"/nexus.v1.WorkerService/ClaimTask":               {security.RoleWorker},
+	"/nexus.v1.WorkerService/RenewLease":              {security.RoleWorker},
+	"/nexus.v1.WorkerService/ReportResult":            {security.RoleWorker},
+	"/nexus.v1.ManagementService/GetControllerInfo":   {security.RoleClient, security.RoleObserver},
+	"/nexus.v1.ManagementService/GetClusterSummary":   {security.RoleObserver},
+	"/nexus.v1.ManagementService/ListWorkers":         {security.RoleObserver},
+	"/nexus.v1.ManagementService/GetWorker":           {security.RoleObserver},
+	"/nexus.v1.ManagementService/ListClusterActivity": {security.RoleObserver},
+}
+
+func roleAllowed(role security.Role, allowed []security.Role) bool {
+	for _, r := range allowed {
+		if r == role {
+			return true
+		}
+	}
+	return false
 }
 
 func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}) grpc.UnaryServerInterceptor {
@@ -36,7 +52,7 @@ func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}) grp
 			}
 		}
 
-		requiredRole, known := rpcRolePolicy[info.FullMethod]
+		allowedRoles, known := rpcRolePolicy[info.FullMethod]
 		if !known {
 			return nil, status.Errorf(codes.PermissionDenied, "unknown or unauthorized RPC method %q", info.FullMethod)
 		}
@@ -47,7 +63,7 @@ func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}) grp
 			if err != nil {
 				return nil, status.Error(codes.Unauthenticated, err.Error())
 			}
-			if principal.Role != requiredRole {
+			if !roleAllowed(principal.Role, allowedRoles) {
 				return nil, status.Errorf(codes.PermissionDenied, "principal role %q is not authorized for %s", principal.Role, info.FullMethod)
 			}
 			ctx = security.WithPrincipal(ctx, principal)
@@ -60,14 +76,22 @@ func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}) grp
 				}
 			}
 			var principal security.Principal
-			if requiredRole == security.RoleClient {
+			switch {
+			case roleAllowed(security.RoleClient, allowedRoles):
 				principal = security.Principal{
 					Role:       security.RoleClient,
 					ID:         "loopback",
 					Subject:    security.LoopbackClientSubject,
 					AuthMethod: security.AuthMethodLoopback,
 				}
-			} else {
+			case roleAllowed(security.RoleObserver, allowedRoles):
+				principal = security.Principal{
+					Role:       security.RoleObserver,
+					ID:         "loopback",
+					Subject:    security.LoopbackObserverSubject,
+					AuthMethod: security.AuthMethodLoopback,
+				}
+			default:
 				principal = security.Principal{
 					Role:       security.RoleWorker,
 					ID:         "loopback",

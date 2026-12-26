@@ -32,6 +32,7 @@ import (
 type Server struct {
 	nexusv1.UnimplementedJobServiceServer
 	nexusv1.UnimplementedWorkerServiceServer
+	nexusv1.UnimplementedManagementServiceServer
 
 	cfg       config.ControllerConfig
 	store     store.DistributedStore
@@ -127,6 +128,7 @@ func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *work
 
 	nexusv1.RegisterJobServiceServer(grpcSrv, s)
 	nexusv1.RegisterWorkerServiceServer(grpcSrv, s)
+	nexusv1.RegisterManagementServiceServer(grpcSrv, s)
 	return s, nil
 }
 

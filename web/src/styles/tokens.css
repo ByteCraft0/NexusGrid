@@ -1,0 +1,77 @@
+:root {
+  --font-display: 'Space Grotesk', system-ui, -apple-system, sans-serif;
+  --font-sans: 'Geist', system-ui, -apple-system, sans-serif;
+  --font-mono: 'Geist Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-serif: 'Instrument Serif', Georgia, serif;
+
+  --radius-sm: 2px;
+  --radius-md: 4px;
+  --radius-lg: 6px;
+  --radius-xl: 8px;
+  --radius-full: 9999px;
+
+  --motion-fast: 100ms;
+  --motion-enter: 220ms;
+  --motion-exit: 150ms;
+  --motion-wipe: 360ms;
+  --motion-odometer: 320ms;
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-wipe: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-odometer: cubic-bezier(0.16, 1, 0.3, 1);
+
+  --status-success: #10B981;
+  --status-on-success: #042F24;
+  --status-warning: #F59E0B;
+  --status-on-warning: #2D1600;
+  --status-error: #EF4444;
+  --status-on-error: #1C1C1C;
+  --status-info: #4B91E2;
+  --status-on-info: #001C39;
+}
+
+[data-theme='dark'],
+:root {
+  color-scheme: dark;
+  --bg-canvas: #090D11;
+  --bg-surface: #151C23;
+  --bg-elevated: #1C252E;
+  --border-primary: #29343E;
+  --border-subtle: #1F2831;
+  --text-primary: #E5EAF0;
+  --text-muted: #8C99A6;
+  --accent-primary: #2DD4BF;
+  --accent-on-primary: #00201C;
+  --accent-primary-container: #003731;
+  --accent-on-primary-container: #62FAE3;
+  --accent-secondary: #4B91E2;
+  --accent-on-secondary: #001C39;
+  --accent-secondary-container: #00315C;
+  --accent-on-secondary-container: #D3E3FF;
+  --badge-success-fg: #6EE7B7;
+  --badge-warning-fg: #FCD34D;
+  --badge-error-fg: #FCA5A5;
+  --grid-line: rgba(41, 52, 62, 0.38);
+}
+
+[data-theme='light'] {
+  color-scheme: light;
+  --bg-canvas: #F6F5F1;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #ECEAE4;
+  --border-primary: #D5D2CA;
+  --border-subtle: #E4E1D9;
+  --text-primary: #181C20;
+  --text-muted: #555E68;
+  --accent-primary: #0F766E;
+  --accent-on-primary: #FFFFFF;
+  --accent-primary-container: #CCFBF1;
+  --accent-on-primary-container: #003731;
+  --accent-secondary: #1D5FA8;
+  --accent-on-secondary: #FFFFFF;
+  --accent-secondary-container: #EBF1FF;
+  --accent-on-secondary-container: #001C39;
+  --badge-success-fg: #047857;
+  --badge-warning-fg: #B45309;
+  --badge-error-fg: #B91C1C;
+  --grid-line: rgba(213, 210, 202, 0.55);
+}

@@ -97,3 +97,26 @@ message JobFailure {
   FailureCode code = 1;
   string message = 2;
 }
+
+// SessionStatus represents the lifecycle status of a registered worker session.
+enum SessionStatus {
+  SESSION_STATUS_UNSPECIFIED = 0;
+  SESSION_STATUS_ACTIVE = 1;
+  SESSION_STATUS_INACTIVE = 2;
+  SESSION_STATUS_REVOKED = 3;
+}
+
+// ActivitySource distinguishes persisted database records from derived summaries.
+enum ActivitySource {
+  ACTIVITY_SOURCE_UNSPECIFIED = 0;
+  ACTIVITY_SOURCE_AUTHORITATIVE = 1;
+  ACTIVITY_SOURCE_DERIVED = 2;
+}
+
+// ActivitySeverity classifies operational activity items.
+enum ActivitySeverity {
+  ACTIVITY_SEVERITY_UNSPECIFIED = 0;
+  ACTIVITY_SEVERITY_INFO = 1;
+  ACTIVITY_SEVERITY_WARNING = 2;
+  ACTIVITY_SEVERITY_ERROR = 3;
+}

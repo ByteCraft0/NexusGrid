@@ -22,6 +22,7 @@ Identity and role are derived strictly from verified X.509 certificates (`intern
   - Exactly one `nexusgrid://<role>/<id>` URI SAN is required on client/worker certificates:
     - Client: `nexusgrid://client/<client-id>` -> canonical principal `client:<client-id>`
     - Worker: `nexusgrid://worker/<worker-id>` -> canonical principal `worker:<worker-id>`
+    - Observer (read-only): `nexusgrid://observer/<observer-id>` -> canonical principal `observer:<observer-id>`
   - Arbitrary `CommonName` values and user-controlled gRPC metadata are **never** trusted for identity or authorization.
   - Certificates with zero or multiple URI SANs, invalid schemes, or expired validity windows are rejected.
 
@@ -29,17 +30,14 @@ Identity and role are derived strictly from verified X.509 certificates (`intern
 
 Enforced centrally by the gRPC unary/stream/unknown-service interceptors (`internal/controller/auth.go`) and atomically at the authoritative store boundary (`MemoryStore` and `PostgresStore`):
 
-| RPC | Client | Worker | Unauthenticated / Unknown |
-|---|---|---|---|
-| `JobService/SubmitJob` | Allowed | `PermissionDenied` | `Unauthenticated` |
-| `JobService/GetJob` | Own jobs only (`NotFound` otherwise) | `PermissionDenied` | `Unauthenticated` |
-| `JobService/CancelJob` | Own jobs only (`NotFound` otherwise) | `PermissionDenied` | `Unauthenticated` |
-| `WorkerService/RegisterWorker` | `PermissionDenied` | Allowed (`worker_id` == cert ID) | `Unauthenticated` |
-| `WorkerService/Heartbeat` | `PermissionDenied` | Own session only | `Unauthenticated` |
-| `WorkerService/ClaimTask` | `PermissionDenied` | Own session only | `Unauthenticated` |
-| `WorkerService/RenewLease` | `PermissionDenied` | Own attempt only | `Unauthenticated` |
-| `WorkerService/ReportResult` | `PermissionDenied` | Own attempt only | `Unauthenticated` |
-| Unknown / Stream RPC | `PermissionDenied` | `PermissionDenied` | `PermissionDenied` |
+| RPC | Client | Observer | Worker | Unauthenticated / Unknown |
+|---|---|---|---|---|
+| `JobService/SubmitJob`, `ListJobs`, `ListClientActivity` | Allowed (own jobs) | `PermissionDenied` | `PermissionDenied` | `Unauthenticated` |
+| `JobService/GetJob`, `CancelJob` | Own jobs only (`NotFound` otherwise) | `PermissionDenied` | `PermissionDenied` | `Unauthenticated` |
+| `ManagementService/GetControllerInfo` | Allowed | Allowed | `PermissionDenied` | `Unauthenticated` |
+| `ManagementService/GetClusterSummary`, `ListWorkers`, `GetWorker`, `ListClusterActivity` | `PermissionDenied` | Allowed (read-only, no private payloads) | `PermissionDenied` | `Unauthenticated` |
+| `WorkerService/*` | `PermissionDenied` | `PermissionDenied` | Allowed (own `worker_id` / session / attempt) | `Unauthenticated` |
+| Unknown / Stream RPC | `PermissionDenied` | `PermissionDenied` | `PermissionDenied` | `PermissionDenied` |
 
 ## 4. Client Isolation & Legacy Migration
 
@@ -67,6 +65,7 @@ Enforced centrally by the gRPC unary/stream/unknown-service interceptors (`inter
   - Rotating a participant certificate with the same `nexusgrid://<role>/<id>` URI SAN preserves durable ownership (jobs for clients; sessions/attempts for workers).
   - **Established connection limitation**: TLS credentials are loaded at process startup and negotiated during the TLS handshake. Replacing certificate files on disk does not hot-reload existing gRPC/HTTP2 connections; participants must reconnect or restart to present rotated certificates, and an already-established connection remains open until closed or until its negotiated leaf certificate expires (at which point `ExtractPrincipalFromCert` rejects subsequent RPCs with `Unauthenticated`).
 - **Private-network scope**: Designed for trusted private LANs; not hardened for public internet exposure.
+- **Loopback HTTP & Host-Scoped Cookie Limitations**: The browser-facing gateway (`cmd/gateway`) is restricted to loopback HTTP (`127.0.0.1`, `::1`, `localhost`). Loopback HTTP does **not** isolate mutually untrusted local applications or services by port alone—any untrusted local process or browser origin on the same loopback host shares the host-level network trust boundary. Additionally, browser HTTP cookies are scoped by host (not by port); to prevent separate local gateway instances on different ports from overwriting or confusing each other's cookies, each gateway instance generates a unique per-instance cookie name (`nexusgrid_session_<suffix>`) and validates sessions strictly against its own in-memory store with `Cache-Control: no-store` on all `/api/` responses.
 - **Development PKI**: `nexus cert` provides a local ECDSA P-256 development CA without automated CRL/OCSP revocation. To revoke a compromised credential, rotate the CA or replace affected certificates and restart participants.
 - **Computational trust**: Mutual TLS authenticates participants; it does not verify computational correctness against malicious/Byzantine workers.
 - **Clock synchronization**: Multi-machine deployments require NTP/time synchronization within a few seconds so workers do not falsely reject valid controller `lease_expires_at` timestamps.

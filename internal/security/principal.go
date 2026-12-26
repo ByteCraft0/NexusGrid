@@ -24,6 +24,7 @@ const (
 	RoleController  Role = "controller"
 	RoleWorker      Role = "worker"
 	RoleClient      Role = "client"
+	RoleObserver    Role = "observer"
 )
 
 const (
@@ -41,6 +42,9 @@ const (
 
 	// LoopbackWorkerSubject is the principal_id used for workers in trusted loopback mode.
 	LoopbackWorkerSubject = "loopback:worker"
+
+	// LoopbackObserverSubject is the subject used for read-only observers in trusted loopback mode.
+	LoopbackObserverSubject = "loopback:observer"
 )
 
 var (
@@ -64,7 +68,7 @@ type Principal struct {
 
 // IsValid reports whether the principal has a known role, non-empty ID, and canonical subject.
 func (p Principal) IsValid() bool {
-	return (p.Role == RoleClient || p.Role == RoleWorker || p.Role == RoleController) &&
+	return (p.Role == RoleClient || p.Role == RoleWorker || p.Role == RoleController || p.Role == RoleObserver) &&
 		p.ID != "" && p.Subject != ""
 }
 
@@ -95,7 +99,7 @@ func ValidatePrincipalID(id string) error {
 // FormatIdentityURI builds a canonical NexusGrid URI SAN for the given role and ID.
 func FormatIdentityURI(role Role, id string) (string, error) {
 	switch role {
-	case RoleClient, RoleWorker, RoleController:
+	case RoleClient, RoleWorker, RoleController, RoleObserver:
 	default:
 		return "", fmt.Errorf("%w: unsupported role %q", ErrInvalidCertificateIdentity, role)
 	}
@@ -119,7 +123,7 @@ func ParseIdentityURI(raw string) (Role, string, error) {
 	}
 	role := Role(u.Host)
 	switch role {
-	case RoleClient, RoleWorker, RoleController:
+	case RoleClient, RoleWorker, RoleController, RoleObserver:
 	default:
 		return RoleUnspecified, "", fmt.Errorf("%w: unsupported URI role %q", ErrInvalidCertificateIdentity, u.Host)
 	}
@@ -170,7 +174,7 @@ func ExtractPrincipalFromCert(cert *x509.Certificate) (Principal, error) {
 	if err != nil {
 		return Principal{}, err
 	}
-	if role != RoleClient && role != RoleWorker {
+	if role != RoleClient && role != RoleWorker && role != RoleObserver {
 		return Principal{}, fmt.Errorf("%w: certificate role %q is not permitted for peer authentication", ErrInvalidCertificateIdentity, role)
 	}
 	return Principal{

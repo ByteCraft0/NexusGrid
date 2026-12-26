@@ -143,3 +143,27 @@ go run ./cmd/controller --listen 127.0.0.1:9090 --store postgres
 
 - Provision development certificates via `go run ./cmd/nexus cert ...` or `scripts/gen-certs.ps1` / `scripts/gen-certs.sh`.
 - See [Multi-Machine Setup Guide](multi-machine-setup.md) and [Security Architecture](security.md) for TLS configuration, PostgreSQL migration `0003`, and LAN deployment steps.
+
+
+## Phase 06 Development Commands
+
+- **Frontend (`web/`)**:
+  ```powershell
+  cd web
+  npm install
+  npm run typecheck
+  npm run lint
+  npm test
+  npm run build
+  ```
+- **Gateway (`cmd/gateway`)**:
+  ```powershell
+  go run ./cmd/gateway --listen 127.0.0.1:8080 --controller 127.0.0.1:9090 --security-mode loopback --static-dir web/dist
+  ```
+- **Python SDK (`sdk/python/`)**:
+  ```powershell
+  .\scripts\gen-proto-python.ps1
+  cd sdk\python
+  python -m pytest -v
+  python -m build
+  ```

@@ -72,6 +72,7 @@ type ReportResultParams struct {
 // DistributedStore extends Store with atomic Phase 02 controller operations.
 type DistributedStore interface {
 	Store
+	ManagementStore
 	SubmitJob(params SubmitJobParams) (*domain.Job, bool, error)
 	CancelJob(jobID domain.JobID, reason string) (*domain.Job, error)
 	GetJobForOwner(jobID domain.JobID, ownerID domain.PrincipalID) (*domain.Job, error)
@@ -910,13 +911,18 @@ func (s *MemoryStore) getJobDetailsPageLocked(job *domain.Job, offset, limit int
 	atts := make(map[domain.AttemptID]*domain.Attempt)
 	for _, t := range ordered[offset:end] {
 		tasks = append(tasks, t.Clone())
-		refAttemptID := t.CurrentAttemptID
-		if refAttemptID == "" && len(t.AttemptHistory) > 0 {
-			refAttemptID = t.AttemptHistory[len(t.AttemptHistory)-1]
+		for _, attID := range t.AttemptHistory {
+			if attID != "" {
+				if att, exists := s.attempts[attID]; exists {
+					atts[attID] = att.Clone()
+				}
+			}
 		}
-		if refAttemptID != "" {
-			if att, exists := s.attempts[refAttemptID]; exists {
-				atts[refAttemptID] = att.Clone()
+		if t.CurrentAttemptID != "" {
+			if _, ok := atts[t.CurrentAttemptID]; !ok {
+				if att, exists := s.attempts[t.CurrentAttemptID]; exists {
+					atts[t.CurrentAttemptID] = att.Clone()
+				}
 			}
 		}
 	}

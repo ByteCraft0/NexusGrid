@@ -19,9 +19,11 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	JobService_SubmitJob_FullMethodName = "/nexus.v1.JobService/SubmitJob"
-	JobService_GetJob_FullMethodName    = "/nexus.v1.JobService/GetJob"
-	JobService_CancelJob_FullMethodName = "/nexus.v1.JobService/CancelJob"
+	JobService_SubmitJob_FullMethodName          = "/nexus.v1.JobService/SubmitJob"
+	JobService_GetJob_FullMethodName             = "/nexus.v1.JobService/GetJob"
+	JobService_CancelJob_FullMethodName          = "/nexus.v1.JobService/CancelJob"
+	JobService_ListJobs_FullMethodName           = "/nexus.v1.JobService/ListJobs"
+	JobService_ListClientActivity_FullMethodName = "/nexus.v1.JobService/ListClientActivity"
 )
 
 // JobServiceClient is the client API for JobService service.
@@ -42,6 +44,10 @@ type JobServiceClient interface {
 	GetJob(ctx context.Context, in *GetJobRequest, opts ...grpc.CallOption) (*GetJobResponse, error)
 	// CancelJob requests cancellation of a job and revokes ownership of unfinished tasks.
 	CancelJob(ctx context.Context, in *CancelJobRequest, opts ...grpc.CallOption) (*CancelJobResponse, error)
+	// ListJobs lists jobs owned by the authenticated client with bounded pagination and filtering.
+	ListJobs(ctx context.Context, in *ListJobsRequest, opts ...grpc.CallOption) (*ListJobsResponse, error)
+	// ListClientActivity lists chronological activity derived from the authenticated client's jobs, tasks, and attempts.
+	ListClientActivity(ctx context.Context, in *ListClientActivityRequest, opts ...grpc.CallOption) (*ListClientActivityResponse, error)
 }
 
 type jobServiceClient struct {
@@ -82,6 +88,26 @@ func (c *jobServiceClient) CancelJob(ctx context.Context, in *CancelJobRequest, 
 	return out, nil
 }
 
+func (c *jobServiceClient) ListJobs(ctx context.Context, in *ListJobsRequest, opts ...grpc.CallOption) (*ListJobsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListJobsResponse)
+	err := c.cc.Invoke(ctx, JobService_ListJobs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *jobServiceClient) ListClientActivity(ctx context.Context, in *ListClientActivityRequest, opts ...grpc.CallOption) (*ListClientActivityResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListClientActivityResponse)
+	err := c.cc.Invoke(ctx, JobService_ListClientActivity_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // JobServiceServer is the server API for JobService service.
 // All implementations must embed UnimplementedJobServiceServer
 // for forward compatibility.
@@ -100,6 +126,10 @@ type JobServiceServer interface {
 	GetJob(context.Context, *GetJobRequest) (*GetJobResponse, error)
 	// CancelJob requests cancellation of a job and revokes ownership of unfinished tasks.
 	CancelJob(context.Context, *CancelJobRequest) (*CancelJobResponse, error)
+	// ListJobs lists jobs owned by the authenticated client with bounded pagination and filtering.
+	ListJobs(context.Context, *ListJobsRequest) (*ListJobsResponse, error)
+	// ListClientActivity lists chronological activity derived from the authenticated client's jobs, tasks, and attempts.
+	ListClientActivity(context.Context, *ListClientActivityRequest) (*ListClientActivityResponse, error)
 	mustEmbedUnimplementedJobServiceServer()
 }
 
@@ -118,6 +148,12 @@ func (UnimplementedJobServiceServer) GetJob(context.Context, *GetJobRequest) (*G
 }
 func (UnimplementedJobServiceServer) CancelJob(context.Context, *CancelJobRequest) (*CancelJobResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method CancelJob not implemented")
+}
+func (UnimplementedJobServiceServer) ListJobs(context.Context, *ListJobsRequest) (*ListJobsResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListJobs not implemented")
+}
+func (UnimplementedJobServiceServer) ListClientActivity(context.Context, *ListClientActivityRequest) (*ListClientActivityResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method ListClientActivity not implemented")
 }
 func (UnimplementedJobServiceServer) mustEmbedUnimplementedJobServiceServer() {}
 func (UnimplementedJobServiceServer) testEmbeddedByValue()                    {}
@@ -194,6 +230,42 @@ func _JobService_CancelJob_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _JobService_ListJobs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListJobsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(JobServiceServer).ListJobs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: JobService_ListJobs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(JobServiceServer).ListJobs(ctx, req.(*ListJobsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _JobService_ListClientActivity_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListClientActivityRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(JobServiceServer).ListClientActivity(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: JobService_ListClientActivity_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(JobServiceServer).ListClientActivity(ctx, req.(*ListClientActivityRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // JobService_ServiceDesc is the grpc.ServiceDesc for JobService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -212,6 +284,14 @@ var JobService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CancelJob",
 			Handler:    _JobService_CancelJob_Handler,
+		},
+		{
+			MethodName: "ListJobs",
+			Handler:    _JobService_ListJobs_Handler,
+		},
+		{
+			MethodName: "ListClientActivity",
+			Handler:    _JobService_ListClientActivity_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

@@ -1,0 +1,131 @@
+syntax = "proto3";
+
+package nexus.v1;
+
+option go_package = "github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1";
+
+import "google/protobuf/timestamp.proto";
+import "nexus/v1/job_service.proto";
+import "nexus/v1/types.proto";
+
+// ManagementService exposes read-only controller metadata and observer-authorized
+// cluster monitoring operations.
+service ManagementService {
+  // GetControllerInfo returns non-secret controller build, protocol, store, and caller identity metadata.
+  rpc GetControllerInfo(GetControllerInfoRequest) returns (GetControllerInfoResponse);
+
+  // GetClusterSummary returns authorized read-only worker and slot capacity summaries.
+  rpc GetClusterSummary(GetClusterSummaryRequest) returns (GetClusterSummaryResponse);
+
+  // ListWorkers returns a bounded page of registered worker sessions.
+  rpc ListWorkers(ListWorkersRequest) returns (ListWorkersResponse);
+
+  // GetWorker returns authorized session and slot details for a specific worker without exposing private workload payloads.
+  rpc GetWorker(GetWorkerRequest) returns (GetWorkerResponse);
+
+  // ListClusterActivity returns bounded chronological cluster activity without exposing private job parameters or results.
+  rpc ListClusterActivity(ListClusterActivityRequest) returns (ListClusterActivityResponse);
+}
+
+message GetControllerInfoRequest {}
+
+message GetControllerInfoResponse {
+  bool available = 1;
+  string build_version = 2;
+  string protocol_version = 3;
+  string store_backend = 4;
+  int32 schema_version = 5;
+  string security_mode = 6;
+  string negotiated_tls_version = 7;
+  string caller_principal = 8;
+  string caller_role = 9;
+  string caller_uri = 10;
+  repeated string authorized_scopes = 11;
+  google.protobuf.Timestamp server_time = 12;
+  int64 authority_epoch = 13;
+  string cert_not_before = 14;
+  string cert_not_after = 15;
+}
+
+message GetClusterSummaryRequest {}
+
+message GetClusterSummaryResponse {
+  int32 total_workers = 1;
+  int32 active_workers = 2;
+  int32 idle_workers = 3;
+  int32 busy_workers = 4;
+  int32 expired_workers = 5;
+  int32 unavailable_workers = 6;
+  int32 total_slots = 7;
+  int32 occupied_slots = 8;
+  int32 available_slots = 9;
+  string store_backend = 10;
+  int32 schema_version = 11;
+  int64 authority_epoch = 12;
+  google.protobuf.Timestamp server_time = 13;
+}
+
+message WorkerSlotSummary {
+  string slot_id = 1;
+  string task_id = 2;
+  string job_id = 3;
+  string attempt_id = 4;
+  google.protobuf.Timestamp lease_expires_at = 5;
+}
+
+message WorkerSummary {
+  string worker_id = 1;
+  string principal_id = 2;
+  string principal_uri = 3;
+  string session_id = 4;
+  SessionStatus status = 5;
+  string activity_state = 6; // "busy", "idle", "expired", "unavailable"
+  int32 total_slots = 7;
+  int32 occupied_slots = 8;
+  int32 available_slots = 9;
+  repeated string supported_workloads = 10;
+  google.protobuf.Timestamp registered_at = 11;
+  google.protobuf.Timestamp last_heartbeat_at = 12;
+  repeated string active_job_ids = 13;
+}
+
+message ListWorkersRequest {
+  string search = 1;
+  SessionStatus status_filter = 2;
+  string activity_filter = 3;
+  int32 page_size = 4;
+  int32 offset = 5;
+}
+
+message ListWorkersResponse {
+  repeated WorkerSummary workers = 1;
+  int32 total_count = 2;
+  int32 next_offset = 3;
+  bool has_more = 4;
+}
+
+message GetWorkerRequest {
+  string worker_id = 1;
+  string principal_id = 2;
+}
+
+message GetWorkerResponse {
+  WorkerSummary worker = 1;
+  repeated WorkerSlotSummary slots = 2;
+}
+
+message ListClusterActivityRequest {
+  string search = 1;
+  ActivitySeverity severity_filter = 2;
+  string event_type = 3;
+  google.protobuf.Timestamp since = 4;
+  int32 page_size = 5;
+  int32 offset = 6;
+}
+
+message ListClusterActivityResponse {
+  repeated ActivityEvent events = 1;
+  int32 total_count = 2;
+  int32 next_offset = 3;
+  bool has_more = 4;
+}

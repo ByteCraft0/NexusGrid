@@ -23,6 +23,12 @@ service JobService {
 
   // CancelJob requests cancellation of a job and revokes ownership of unfinished tasks.
   rpc CancelJob(CancelJobRequest) returns (CancelJobResponse);
+
+  // ListJobs lists jobs owned by the authenticated client with bounded pagination and filtering.
+  rpc ListJobs(ListJobsRequest) returns (ListJobsResponse);
+
+  // ListClientActivity lists chronological activity derived from the authenticated client's jobs, tasks, and attempts.
+  rpc ListClientActivity(ListClientActivityRequest) returns (ListClientActivityResponse);
 }
 
 // SubmitJobRequest submits a typed workload to the controller.
@@ -79,6 +85,28 @@ message GetJobResponse {
   repeated TaskStatus tasks = 12;
   bool tasks_truncated = 13;
   int32 next_task_offset = 14;
+  CountPrimesParams count_primes_params = 15;
+  int64 chunk_size = 16;
+  string owner_id = 17;
+}
+
+// AttemptSummary exposes bounded, authoritative attempt history for a task.
+message AttemptSummary {
+  string attempt_id = 1;
+  int32 attempt_number = 2;
+  string worker_id = 3;
+  string session_id = 4;
+  string slot_id = 5;
+  AttemptState state = 6;
+  google.protobuf.Timestamp created_at = 7;
+  google.protobuf.Timestamp updated_at = 8;
+  google.protobuf.Timestamp completed_at = 9;
+  google.protobuf.Timestamp lease_expires_at = 10;
+  google.protobuf.Timestamp hard_deadline = 11;
+  TaskResult result = 12;
+  TaskFailure failure = 13;
+  TaskFailure reported_failure = 14;
+  string principal_id = 15;
 }
 
 // TaskStatus exposes recovery-aware per-task execution and retry metadata.
@@ -91,6 +119,11 @@ message TaskStatus {
   string session_id = 6;
   google.protobuf.Timestamp retry_ready_at = 7;
   TaskFailure last_failure = 8;
+  CountPrimesParams count_primes_params = 9;
+  CountPrimesResult count_primes_result = 10;
+  google.protobuf.Timestamp created_at = 11;
+  google.protobuf.Timestamp completed_at = 12;
+  repeated AttemptSummary attempts = 13;
 }
 
 // CancelJobRequest requests cancellation of an active or pending job.
@@ -104,4 +137,83 @@ message CancelJobResponse {
   string job_id = 1;
   JobState state = 2;
   google.protobuf.Timestamp cancelled_at = 3;
+}
+
+// ListJobsRequest queries jobs owned by the authenticated client.
+message ListJobsRequest {
+  string search = 1;
+  JobState state_filter = 2;
+  int32 page_size = 3;
+  int32 offset = 4;
+}
+
+// JobSummary represents a compact, owner-scoped job record for list views.
+message JobSummary {
+  string job_id = 1;
+  string request_id = 2;
+  string workload = 3;
+  JobState state = 4;
+  JobProgress progress = 5;
+  google.protobuf.Timestamp created_at = 6;
+  google.protobuf.Timestamp updated_at = 7;
+  google.protobuf.Timestamp completed_at = 8;
+  int64 chunk_size = 9;
+  CountPrimesParams count_primes_params = 10;
+  oneof outcome {
+    JobResult result = 11;
+    JobFailure failure = 12;
+  }
+}
+
+// JobStateCounts summarizes total owned jobs by state.
+message JobStateCounts {
+  int32 total = 1;
+  int32 pending = 2;
+  int32 running = 3;
+  int32 completed = 4;
+  int32 failed = 5;
+  int32 cancelled = 6;
+}
+
+// ListJobsResponse returns a bounded page of owner-scoped jobs.
+message ListJobsResponse {
+  repeated JobSummary jobs = 1;
+  int32 total_count = 2;
+  int32 next_offset = 3;
+  bool has_more = 4;
+  JobStateCounts state_counts = 5;
+}
+
+// ActivityEvent represents a chronological operational event derived from store records.
+message ActivityEvent {
+  string event_id = 1;
+  string event_type = 2;
+  ActivitySeverity severity = 3;
+  ActivitySource source = 4;
+  google.protobuf.Timestamp timestamp = 5;
+  string job_id = 6;
+  string task_id = 7;
+  string attempt_id = 8;
+  string worker_id = 9;
+  string session_id = 10;
+  string summary = 11;
+  string detail = 12;
+}
+
+// ListClientActivityRequest queries activity for jobs owned by the authenticated client.
+message ListClientActivityRequest {
+  string search = 1;
+  ActivitySeverity severity_filter = 2;
+  string event_type = 3;
+  google.protobuf.Timestamp since = 4;
+  int32 page_size = 5;
+  int32 offset = 6;
+}
+
+// ListClientActivityResponse returns a bounded page of client-scoped activity events.
+message ListClientActivityResponse {
+  repeated ActivityEvent events = 1;
+  int32 total_count = 2;
+  int32 next_offset = 3;
+  bool has_more = 4;
 }

@@ -275,20 +275,20 @@ func RunDistributedStoreContractSuite(t *testing.T, newStore StoreFactory) {
 		out, err := st.ClaimTask(store.ClaimTaskParams{
 			WorkerID: w1.WorkerID, SessionID: w1.SessionID, SlotID: "s0", ClaimID: "c1",
 			SupportedWorkloads: []domain.WorkloadID{workloads.CountPrimesV1},
-			LeaseDuration:      80 * time.Millisecond, AttemptDeadline: 5 * time.Second, SessionTimeout: 5 * time.Second,
+			LeaseDuration:      300 * time.Millisecond, AttemptDeadline: 5 * time.Second, SessionTimeout: 5 * time.Second,
 		})
 		if err != nil || out.NoWork {
 			t.Fatalf("ClaimTask = (%+v, %v)", out, err)
 		}
 
-		// RenewLease extends lease.
-		renewed, err := st.RenewLease(w1.WorkerID, w1.SessionID, out.Task.ID, out.Attempt.ID, 120*time.Millisecond, 5*time.Second)
+		// RenewLease extends lease well beyond the initial 300ms window.
+		renewed, err := st.RenewLease(w1.WorkerID, w1.SessionID, out.Task.ID, out.Attempt.ID, 500*time.Millisecond, 5*time.Second)
 		if err != nil || !renewed.LeaseExpiresAt.After(out.Attempt.LeaseExpiresAt) {
 			t.Fatalf("RenewLease = (%+v, %v)", renewed, err)
 		}
 
-		// Wait for lease expiration and expire via sweeper.
-		time.Sleep(160 * time.Millisecond)
+		// Wait for the renewed 500ms lease to expire and sweep via ExpireLeasesAndSessions.
+		time.Sleep(550 * time.Millisecond)
 		ea, _ := st.ExpireLeasesAndSessions(5 * time.Second)
 		if ea != 1 {
 			t.Fatalf("expected 1 expired attempt, got %d", ea)

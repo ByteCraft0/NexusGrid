@@ -1,0 +1,170 @@
+.dash-shell {
+  display: flex;
+  min-height: 100vh;
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--bg-canvas);
+}
+
+.dash-sidebar {
+  width: 240px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--border-primary);
+  background-color: var(--bg-surface);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  transition: width 180ms var(--ease-out);
+}
+
+.dash-sidebar.collapsed {
+  width: 68px;
+}
+
+.dash-nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 9px 12px;
+  border-radius: 4px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-muted);
+  border: 1px solid transparent;
+  transition: background-color 100ms ease-out, color 100ms ease-out, border-color 100ms ease-out;
+}
+
+.dash-nav-item:hover {
+  color: var(--text-primary);
+  background-color: var(--bg-elevated);
+}
+
+.dash-nav-item.active {
+  color: var(--text-primary);
+  background-color: var(--bg-elevated);
+  border-color: var(--border-primary);
+}
+
+.dash-main {
+  flex: 1;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.dash-topbar {
+  height: 56px;
+  padding: 0 24px;
+  border-bottom: 1px solid var(--border-primary);
+  background-color: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.dash-content {
+  padding: 24px;
+  max-width: 1280px;
+  width: 100%;
+  margin: 0 auto;
+  flex: 1;
+}
+
+.mobile-menu-btn {
+  display: none !important;
+}
+
+.mobile-backdrop {
+  display: none;
+}
+
+@media (max-width: 960px) {
+  .dash-sidebar {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    z-index: 1100;
+    transform: translateX(-100%);
+    visibility: hidden;
+    pointer-events: none;
+    transition: transform 200ms var(--ease-out), visibility 200ms var(--ease-out);
+    width: 240px !important;
+  }
+
+  .dash-sidebar.mobile-open {
+    transform: translateX(0);
+    visibility: visible;
+    pointer-events: auto;
+  }
+
+  .mobile-menu-btn {
+    display: inline-flex !important;
+  }
+
+  .mobile-backdrop.open {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 1050;
+    background-color: rgba(9, 13, 17, 0.65);
+  }
+
+  .dash-topbar {
+    padding: 0 14px;
+  }
+
+  .dash-content {
+    padding: 16px;
+  }
+
+  .dash-hide-mobile {
+    display: none !important;
+  }
+}
+
+.overview-metrics-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.overview-metrics-grid > * {
+  min-width: 0;
+}
+
+@media (max-width: 960px) {
+  .overview-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .overview-metrics-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .overview-metrics-grid .tech-frame {
+    padding: 12px !important;
+  }
+}
+
+.jobs-mobile-list {
+  display: none;
+}
+
+@media (max-width: 820px) {
+  .jobs-desktop-table {
+    display: none;
+  }
+  .jobs-mobile-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+}
