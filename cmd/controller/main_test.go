@@ -33,6 +33,9 @@ func TestControllerCLIValidationAndShutdown(t *testing.T) {
 	if code := runController(context.Background(), []string{"--listen", "0.0.0.0:9090"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit code 2 for non-loopback listen, got %d", code)
 	}
+	if code := runController(context.Background(), []string{"--store", "unknown"}, &out, &errBuf); code != 2 {
+		t.Fatalf("expected exit code 2 for unknown store backend, got %d", code)
+	}
 	if code := runController(context.Background(), []string{"extra"}, &out, &errBuf); code != 2 {
 		t.Fatalf("expected exit code 2 for positional arg, got %d", code)
 	}

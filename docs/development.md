@@ -71,8 +71,67 @@ go build ./...
    Expected final output: `Final Aggregated Result: 9592`.
 9. Press `Ctrl+C` in each surviving worker and controller terminal to verify graceful shutdown.
 
-## Current Phase 03 Limitations & Security Boundaries
+## Current Phase 04 Limitations & Security Boundaries
 
-- **Trusted localhost only**: Plaintext gRPC is restricted to loopback addresses (`127.0.0.1` / `::1` / `localhost`). Any local process able to connect to the controller is inside the current trust boundary.
-- **Volatile storage (worker recovery only)**: `MemoryStore` is in-memory only; worker failures, lease expirations, and transient task failures are recovered automatically, but **controller** process restarts still lose all state (PostgreSQL persistence is Phase 04 scope).
-- **No production auth/TLS**: No mTLS, remote worker authentication, PostgreSQL persistence, Docker/Kubernetes, or web UI is included.
+- **Trusted localhost only**: Plaintext gRPC and PostgreSQL connections are restricted to loopback addresses (`127.0.0.1` / `::1` / `localhost`).
+- **Single-controller authority**: Exactly one active controller per PostgreSQL database is enforced via a session-level PostgreSQL advisory lock plus a durable fencing `epoch` in `controller_authority`. Active-active scheduling and automatic failover are Phase 05+ scope.
+- **No production auth/TLS**: No mTLS, remote worker authentication, Kubernetes, or web UI is included.
+
+## Phase 04: PostgreSQL Persistence Setup & Workflow
+
+### 1. Start PostgreSQL via Docker Compose
+
+The repository includes `compose.yaml` (PostgreSQL 17, localhost-only `127.0.0.1:5432`, persistent volume `nexusgrid-postgres-data`).
+
+```powershell
+# Start database (do NOT use 'docker compose down -v' against development data)
+docker compose up -d
+```
+
+### 2. Local Environment Configuration
+
+Copy `.env.example` to `.env.nexusgrid` (gitignored; never commit or print its values).
+
+- `NEXUSGRID_DATABASE_URL`: Development database (`nexusgrid`) using non-superuser role `nexusgrid_app`.
+- `NEXUSGRID_TEST_DATABASE_URL`: Isolated integration test database (`nexusgrid_test`). Integration tests create and drop isolated schemas inside `nexusgrid_test` and refuse to run against `nexusgrid`.
+
+Load `.env.nexusgrid` safely in PowerShell without displaying secret values:
+
+```powershell
+Get-Content .env.nexusgrid | ForEach-Object {
+    if ($_ -match '^\s*([^#][^=]+)=(.*)$') {
+        [Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), 'Process')
+    }
+}
+```
+
+### 3. Migrations and Backend Selection
+
+```powershell
+# Apply pending migrations to NEXUSGRID_DATABASE_URL
+go run ./cmd/migrate
+
+# Verify schema compatibility without modifying data
+go run ./cmd/migrate --check
+
+# Start controller with MemoryStore (default)
+go run ./cmd/controller --listen 127.0.0.1:9090 --store memory
+
+# Start controller with PostgresStore (reads NEXUSGRID_DATABASE_URL)
+go run ./cmd/controller --listen 127.0.0.1:9090 --store postgres
+```
+
+### 4. Windows PowerShell Manual Acceptance Procedure (Phase 04)
+
+1. Load `.env.nexusgrid` into your PowerShell session using the silent loader above and run `go run ./cmd/migrate`.
+2. Terminal 1 — start controller in PostgreSQL mode:
+   `go run ./cmd/controller --listen 127.0.0.1:9090 --store postgres`
+3. Terminal 2 — start a worker:
+   `go run ./cmd/worker --controller 127.0.0.1:9090 --id worker-pg-1 --slots 2`
+4. Terminal 3 — submit the 25M prime-counting job:
+   `go run ./cmd/nexus submit --controller 127.0.0.1:9090 --workload count_primes_v1 --start 1 --end 25000000 --chunk-size 1000000`
+5. Poll `go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id>` until `completed >= 1` and `leased >= 1`, then terminate Terminal 1 (`Ctrl+C` or `Stop-Process -Force`).
+6. Restart Terminal 1 (`go run ./cmd/controller --listen 127.0.0.1:9090 --store postgres`) and wait in Terminal 3:
+   `go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id> --wait`
+7. Verify `State: JOB_STATE_COMPLETED`, `Final Aggregated Result: 1565927`, and that previously completed tasks were not re-executed.
+8. Verify Docker volume durability: `docker stop nexusgrid-postgres`, `docker start nexusgrid-postgres`, restart controller, and run `go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id>` to confirm the completed job and result persist.

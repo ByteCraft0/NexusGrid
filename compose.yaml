@@ -1,0 +1,23 @@
+name: nexusgrid
+
+services:
+  postgres:
+    image: postgres:17
+    container_name: nexusgrid-postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${NEXUSGRID_POSTGRES_ADMIN_PASSWORD:?Database administrator password required}
+      POSTGRES_DB: nexusgrid
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nexusgrid"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  postgres_data:
+    name: nexusgrid-postgres-data

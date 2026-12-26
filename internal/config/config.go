@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -59,6 +61,39 @@ const (
 
 	// DefaultMaxSlotsPerWorker bounds advertised execution slots per worker.
 	DefaultMaxSlotsPerWorker = 64
+
+	// StoreBackendMemory selects the volatile in-memory store.
+	StoreBackendMemory = "memory"
+
+	// StoreBackendPostgres selects the durable PostgreSQL store.
+	StoreBackendPostgres = "postgres"
+
+	// EnvDatabaseURL is the environment variable supplying the PostgreSQL connection string.
+	EnvDatabaseURL = "NEXUSGRID_DATABASE_URL"
+
+	// EnvTestDatabaseURL is the environment variable supplying the PostgreSQL test connection string.
+	EnvTestDatabaseURL = "NEXUSGRID_TEST_DATABASE_URL"
+
+	// DefaultDBMaxConns bounds the pgxpool connection pool size.
+	DefaultDBMaxConns int32 = 16
+
+	// DefaultDBMinConns keeps a small warm pool of PostgreSQL connections.
+	DefaultDBMinConns int32 = 2
+
+	// DefaultDBMaxConnLifetime bounds connection lifetime in the pool.
+	DefaultDBMaxConnLifetime = 30 * time.Minute
+
+	// DefaultDBMaxConnIdleTime bounds idle connection lifetime in the pool.
+	DefaultDBMaxConnIdleTime = 5 * time.Minute
+
+	// DefaultDBConnectTimeout bounds PostgreSQL connection establishment.
+	DefaultDBConnectTimeout = 5 * time.Second
+
+	// DefaultDBQueryTimeout bounds individual PostgreSQL queries.
+	DefaultDBQueryTimeout = 5 * time.Second
+
+	// DefaultDBTxTimeout bounds PostgreSQL transactions.
+	DefaultDBTxTimeout = 10 * time.Second
 )
 
 // DefaultRetryDelays returns the default backoff delays between failed attempts.
@@ -167,9 +202,83 @@ func (p RetryPolicy) NextRetryAt(now time.Time, failedAttemptNumber int32) (time
 	return next, true
 }
 
+// DatabaseConfig defines PostgreSQL connection pool and timeout settings.
+type DatabaseConfig struct {
+	URL             string
+	MaxConns        int32
+	MinConns        int32
+	MaxConnLifetime time.Duration
+	MaxConnIdleTime time.Duration
+	ConnectTimeout  time.Duration
+	QueryTimeout    time.Duration
+	TxTimeout       time.Duration
+}
+
+// DefaultDatabaseConfig returns bounded defaults for PostgreSQL connections.
+func DefaultDatabaseConfig() DatabaseConfig {
+	return DatabaseConfig{
+		MaxConns:        DefaultDBMaxConns,
+		MinConns:        DefaultDBMinConns,
+		MaxConnLifetime: DefaultDBMaxConnLifetime,
+		MaxConnIdleTime: DefaultDBMaxConnIdleTime,
+		ConnectTimeout:  DefaultDBConnectTimeout,
+		QueryTimeout:    DefaultDBQueryTimeout,
+		TxTimeout:       DefaultDBTxTimeout,
+	}
+}
+
+// Validate checks that the PostgreSQL connection URL and pool/timeout bounds are valid
+// without ever embedding credentials in returned errors.
+func (d DatabaseConfig) Validate() error {
+	raw := strings.TrimSpace(d.URL)
+	if raw == "" {
+		return fmt.Errorf("database URL is required (set %s)", EnvDatabaseURL)
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return errors.New("malformed database URL")
+	}
+	if u.Scheme != "postgres" && u.Scheme != "postgresql" {
+		return fmt.Errorf("unsupported database URL scheme %q (expected postgres or postgresql)", u.Scheme)
+	}
+	if strings.TrimSpace(u.Hostname()) == "" {
+		return errors.New("database URL must specify a host")
+	}
+	if strings.TrimSpace(strings.TrimPrefix(u.Path, "/")) == "" {
+		return errors.New("database URL must specify a database name")
+	}
+	if d.MaxConns <= 0 {
+		return errors.New("database max_conns must be positive")
+	}
+	if d.MinConns < 0 || d.MinConns > d.MaxConns {
+		return errors.New("database min_conns must be between 0 and max_conns")
+	}
+	if d.ConnectTimeout <= 0 || d.QueryTimeout <= 0 || d.TxTimeout <= 0 {
+		return errors.New("database timeouts must be positive")
+	}
+	return nil
+}
+
+// SanitizeDatabaseURL redacts any password in a PostgreSQL URL for safe logging.
+func SanitizeDatabaseURL(raw string) string {
+	u, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Scheme == "" {
+		return "<redacted>"
+	}
+	if u.User != nil {
+		username := u.User.Username()
+		if _, hasPass := u.User.Password(); hasPass {
+			u.User = url.UserPassword(username, "REDACTED")
+		}
+	}
+	return u.String()
+}
+
 // ControllerConfig holds the controller configuration boundaries.
 type ControllerConfig struct {
 	ListenAddr        string
+	StoreBackend      string
+	Database          DatabaseConfig
 	HeartbeatInterval time.Duration
 	NoWorkRetryDelay  time.Duration
 	SessionTimeout    time.Duration
@@ -188,6 +297,8 @@ type ControllerConfig struct {
 func DefaultControllerConfig() ControllerConfig {
 	return ControllerConfig{
 		ListenAddr:        DefaultListenAddr,
+		StoreBackend:      StoreBackendMemory,
+		Database:          DefaultDatabaseConfig(),
 		HeartbeatInterval: DefaultHeartbeatInterval,
 		NoWorkRetryDelay:  DefaultNoWorkRetryDelay,
 		SessionTimeout:    DefaultSessionTimeout,
@@ -203,10 +314,23 @@ func DefaultControllerConfig() ControllerConfig {
 	}
 }
 
-// Validate checks networking boundaries, intervals, lease configuration, and retry policy.
+// Validate checks networking boundaries, store backend, intervals, lease configuration, and retry policy.
 func (c ControllerConfig) Validate() error {
 	if err := ValidateLoopbackAddr(c.ListenAddr); err != nil {
 		return err
+	}
+	backend := c.StoreBackend
+	if backend == "" {
+		backend = StoreBackendMemory
+	}
+	switch backend {
+	case StoreBackendMemory:
+	case StoreBackendPostgres:
+		if err := c.Database.Validate(); err != nil {
+			return fmt.Errorf("invalid postgres config: %w", err)
+		}
+	default:
+		return fmt.Errorf("unsupported store backend %q (expected %q or %q)", c.StoreBackend, StoreBackendMemory, StoreBackendPostgres)
 	}
 	if c.HeartbeatInterval <= 0 {
 		return errors.New("heartbeat interval must be positive")

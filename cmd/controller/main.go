@@ -29,13 +29,16 @@ func runController(ctx context.Context, args []string, stdout, stderr io.Writer)
 	fs.SetOutput(stderr)
 
 	var listenAddr string
+	var storeBackend string
 	fs.StringVar(&listenAddr, "listen", config.DefaultListenAddr, "Loopback gRPC listen address (e.g. 127.0.0.1:9090)")
+	fs.StringVar(&storeBackend, "store", config.StoreBackendMemory, "Backing store backend (memory or postgres)")
 	fs.Usage = func() {
 		fmt.Fprintf(stdout, "NexusGrid controller %s\n", buildinfo.Version)
 		fmt.Fprintln(stdout, "Usage:")
 		fmt.Fprintln(stdout, "  controller --version")
 		fmt.Fprintln(stdout, "  controller --help")
-		fmt.Fprintf(stdout, "  controller --listen %s\n", config.DefaultListenAddr)
+		fmt.Fprintf(stdout, "  controller --listen %s --store memory\n", config.DefaultListenAddr)
+		fmt.Fprintf(stdout, "  controller --listen %s --store postgres\n", config.DefaultListenAddr)
 		fs.PrintDefaults()
 	}
 
@@ -57,6 +60,10 @@ func runController(ctx context.Context, args []string, stdout, stderr io.Writer)
 
 	cfg := config.DefaultControllerConfig()
 	cfg.ListenAddr = listenAddr
+	cfg.StoreBackend = storeBackend
+	if cfg.StoreBackend == config.StoreBackendPostgres {
+		cfg.Database.URL = os.Getenv(config.EnvDatabaseURL)
+	}
 	if err := cfg.Validate(); err != nil {
 		fmt.Fprintf(stderr, "controller: invalid configuration: %v\n", err)
 		return 2
@@ -74,7 +81,7 @@ func runController(ctx context.Context, args []string, stdout, stderr io.Writer)
 		return 1
 	}
 
-	fmt.Fprintf(stdout, "NexusGrid controller %s listening on %s (trusted localhost mode)\n", buildinfo.Version, addr.String())
+	fmt.Fprintf(stdout, "NexusGrid controller %s listening on %s (store=%s, trusted localhost mode)\n", buildinfo.Version, addr.String(), cfg.StoreBackend)
 
 	<-ctx.Done()
 	fmt.Fprintln(stdout, "NexusGrid controller shutting down...")

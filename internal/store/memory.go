@@ -82,6 +82,15 @@ var (
 
 	// ErrAttemptDeadlineExceeded is returned when an attempt hard execution deadline has passed.
 	ErrAttemptDeadlineExceeded = errors.New("attempt deadline exceeded")
+
+	// ErrControllerFenced is returned when a controller instance lost exclusive store authority.
+	ErrControllerFenced = errors.New("controller authority lost or fenced")
+
+	// ErrDatabaseUnavailable is returned when the durable database backend is unreachable or failed.
+	ErrDatabaseUnavailable = errors.New("database unavailable")
+
+	// ErrCorruptStoreState is returned when persisted state violates required invariants on recovery.
+	ErrCorruptStoreState = errors.New("corrupt store state")
 )
 
 // Store defines the narrow persistence contract required by the local execution engine.

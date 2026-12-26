@@ -14,6 +14,7 @@ import (
 	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
 	"github.com/ByteCraft0/NexusGrid/internal/store"
+	"github.com/ByteCraft0/NexusGrid/internal/store/postgres"
 	"github.com/ByteCraft0/NexusGrid/internal/workloads"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -37,6 +38,7 @@ type Server struct {
 
 	grpcServer *grpc.Server
 	jobSeq     atomic.Uint64
+	storeClose func() error
 
 	mu       sync.Mutex
 	listener net.Listener
@@ -95,21 +97,57 @@ func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *work
 	return s, nil
 }
 
-// NewDefaultServer constructs a controller Server with default MemoryStore and workload registry.
+// NewDefaultServer constructs a controller Server with the configured store backend and workload registry.
 func NewDefaultServer(cfg config.ControllerConfig) (*Server, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrInvalidEngineConfig, err)
+	}
 	applyConfigDefaults(&cfg)
 	reg, err := workloads.NewDefaultRegistry()
 	if err != nil {
 		return nil, err
 	}
-	st := store.NewMemoryStoreWithLimits(store.StoreLimits{
+	limits := store.StoreLimits{
 		MaxJobs:           cfg.MaxJobs,
 		MaxTotalTasks:     cfg.MaxTotalTasks,
 		MaxWorkers:        cfg.MaxWorkers,
 		MaxSlotsPerWorker: cfg.MaxSlotsPerWorker,
 		RetryPolicy:       cfg.Retry,
-	})
-	return NewServer(cfg, st, reg)
+	}
+
+	backend := cfg.StoreBackend
+	if backend == "" {
+		backend = config.StoreBackendMemory
+	}
+	var st store.DistributedStore
+	var closeFn func() error
+	switch backend {
+	case config.StoreBackendMemory:
+		st = store.NewMemoryStoreWithLimits(limits)
+	case config.StoreBackendPostgres:
+		pgStore, err := postgres.NewPostgresStore(context.Background(), postgres.Options{
+			Database:       cfg.Database,
+			Limits:         limits,
+			SessionTimeout: cfg.SessionTimeout,
+		})
+		if err != nil {
+			return nil, err
+		}
+		st = pgStore
+		closeFn = pgStore.Close
+	default:
+		return nil, fmt.Errorf("%w: unsupported store backend %q", ErrInvalidEngineConfig, cfg.StoreBackend)
+	}
+
+	srv, err := NewServer(cfg, st, reg)
+	if err != nil {
+		if closeFn != nil {
+			_ = closeFn()
+		}
+		return nil, err
+	}
+	srv.storeClose = closeFn
+	return srv, nil
 }
 
 func applyConfigDefaults(cfg *config.ControllerConfig) {
@@ -210,6 +248,11 @@ func (s *Server) Shutdown(ctx context.Context) error {
 	}
 
 	s.wg.Wait()
+	if s.storeClose != nil {
+		if closeErr := s.storeClose(); closeErr != nil && err == nil {
+			err = closeErr
+		}
+	}
 	return err
 }
 
@@ -240,6 +283,24 @@ func (s *Server) runSweeper() {
 				)
 			}
 		}
+	}
+}
+
+func (s *Server) nextJobID() (domain.JobID, error) {
+	if gen, ok := s.store.(interface{ NextJobID() (domain.JobID, error) }); ok {
+		return gen.NextJobID()
+	}
+	return domain.JobID(fmt.Sprintf("job-%06d", s.jobSeq.Add(1))), nil
+}
+
+func mapStoreRPCError(err error) error {
+	switch {
+	case errors.Is(err, store.ErrDatabaseUnavailable):
+		return status.Error(codes.Unavailable, err.Error())
+	case errors.Is(err, store.ErrControllerFenced):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	default:
+		return status.Error(codes.Internal, err.Error())
 	}
 }
 
@@ -288,7 +349,10 @@ func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (
 		return nil, status.Error(codes.InvalidArgument, err.Error())
 	}
 
-	jobID := domain.JobID(fmt.Sprintf("job-%06d", s.jobSeq.Add(1)))
+	jobID, err := s.nextJobID()
+	if err != nil {
+		return nil, mapStoreRPCError(err)
+	}
 	partitioned, err := handler.Partition(jobID, spec)
 	if err != nil {
 		if errors.Is(err, workloads.ErrResourceLimitExceeded) {
@@ -332,7 +396,7 @@ func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (
 		case errors.Is(err, store.ErrResourceLimitExceeded):
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		default:
-			return nil, status.Error(codes.Internal, err.Error())
+			return nil, mapStoreRPCError(err)
 		}
 	}
 
@@ -365,7 +429,7 @@ func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexus
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, status.Error(codes.NotFound, err.Error())
 			}
-			return nil, status.Error(codes.Internal, err.Error())
+			return nil, mapStoreRPCError(err)
 		}
 		resp, err := toProtoGetJobResponse(job, nil, nil)
 		if err != nil {
@@ -430,7 +494,7 @@ func (s *Server) CancelJob(ctx context.Context, req *nexusv1.CancelJobRequest) (
 		case errors.Is(err, domain.ErrInvalidStateTransition):
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		default:
-			return nil, status.Error(codes.Internal, err.Error())
+			return nil, mapStoreRPCError(err)
 		}
 	}
 	cancelledAt := job.UpdatedAt
@@ -469,7 +533,7 @@ func (s *Server) RegisterWorker(ctx context.Context, req *nexusv1.RegisterWorker
 		case errors.Is(err, store.ErrResourceLimitExceeded):
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		default:
-			return nil, status.Error(codes.Internal, err.Error())
+			return nil, mapStoreRPCError(err)
 		}
 	}
 
@@ -541,7 +605,7 @@ func (s *Server) ClaimTask(ctx context.Context, req *nexusv1.ClaimTaskRequest) (
 		case errors.Is(err, store.ErrResourceLimitExceeded):
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		default:
-			return nil, status.Error(codes.Internal, err.Error())
+			return nil, mapStoreRPCError(err)
 		}
 	}
 
