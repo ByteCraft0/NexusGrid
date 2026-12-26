@@ -157,6 +157,24 @@ func IssueClientCert(caCertPath, caKeyPath, outDir, clientID string, validityDay
 	})
 }
 
+// IssueObserverCert issues a read-only observer client-auth certificate bound to nexusgrid://observer/<observerID>.
+func IssueObserverCert(caCertPath, caKeyPath, outDir, observerID string, validityDays int, force bool) (string, string, error) {
+	uriStr, err := FormatIdentityURI(RoleObserver, observerID)
+	if err != nil {
+		return "", "", err
+	}
+	uri, _ := url.Parse(uriStr)
+	certPath := filepath.Join(outDir, observerID+".crt")
+	keyPath := filepath.Join(outDir, observerID+".key")
+	return issueLeafCert(caCertPath, caKeyPath, certPath, keyPath, leafSpec{
+		CommonName:   "nexusgrid-observer-" + observerID,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		URIs:         []*url.URL{uri},
+		ValidityDays: validityDays,
+		Force:        force,
+	})
+}
+
 // InspectCert parses a PEM certificate and returns its non-secret metadata.
 func InspectCert(certPath string) (CertInfo, error) {
 	raw, err := os.ReadFile(certPath)

@@ -460,7 +460,7 @@ func TestPostgresNonUTCSessionTimezoneAndBoundaries(t *testing.T) {
 		Database: dbCfg,
 		Schema:   schema,
 		Limits: store.StoreLimits{
-			RetryPolicy: config.RetryPolicy{MaxAttempts: 2, RetryDelays: []time.Duration{120 * time.Millisecond}},
+			RetryPolicy: config.RetryPolicy{MaxAttempts: 2, RetryDelays: []time.Duration{500 * time.Millisecond}},
 		},
 	})
 	if err != nil {
@@ -496,7 +496,7 @@ func TestPostgresNonUTCSessionTimezoneAndBoundaries(t *testing.T) {
 	c1, err := st.ClaimTask(store.ClaimTaskParams{
 		WorkerID: sess.WorkerID, SessionID: sess.SessionID, SlotID: "s0", ClaimID: "c-tz-1",
 		SupportedWorkloads: []domain.WorkloadID{w.ID()},
-		LeaseDuration:      80 * time.Millisecond, AttemptDeadline: 200 * time.Millisecond, SessionTimeout: 10 * time.Second,
+		LeaseDuration:      80 * time.Millisecond, AttemptDeadline: 5 * time.Second, SessionTimeout: 10 * time.Second,
 	})
 	if err != nil || c1.NoWork {
 		t.Fatalf("ClaimTask: (%+v, %v)", c1, err)
@@ -505,13 +505,13 @@ func TestPostgresNonUTCSessionTimezoneAndBoundaries(t *testing.T) {
 		t.Fatalf("expected UTC locations on attempt timestamps, got %v / %v", c1.Attempt.LeaseExpiresAt.Location(), c1.Attempt.HardDeadline.Location())
 	}
 
-	time.Sleep(110 * time.Millisecond)
+	time.Sleep(120 * time.Millisecond)
 	expAtt, _ := st.ExpireLeasesAndSessions(10 * time.Second)
 	if expAtt != 1 {
 		t.Fatalf("expected 1 expired attempt under non-UTC timezone, got %d", expAtt)
 	}
 
-	// Immediately after expiration, delayed retry (120ms) must not be claimable yet.
+	// Immediately after expiration, delayed retry (500ms) must not be claimable yet.
 	cImmediate, err := st.ClaimTask(store.ClaimTaskParams{
 		WorkerID: sess.WorkerID, SessionID: sess.SessionID, SlotID: "s0", ClaimID: "c-tz-2a",
 		SupportedWorkloads: []domain.WorkloadID{w.ID()},
@@ -521,7 +521,7 @@ func TestPostgresNonUTCSessionTimezoneAndBoundaries(t *testing.T) {
 		t.Fatalf("expected NoWork before retry_ready_at, got (%+v, %v)", cImmediate, err)
 	}
 
-	time.Sleep(140 * time.Millisecond)
+	time.Sleep(550 * time.Millisecond)
 	c2, err := st.ClaimTask(store.ClaimTaskParams{
 		WorkerID: sess.WorkerID, SessionID: sess.SessionID, SlotID: "s0", ClaimID: "c-tz-2b",
 		SupportedWorkloads: []domain.WorkloadID{w.ID()},

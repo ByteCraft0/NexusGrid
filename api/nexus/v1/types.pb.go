@@ -263,6 +263,162 @@ func (FailureCode) EnumDescriptor() ([]byte, []int) {
 	return file_nexus_v1_types_proto_rawDescGZIP(), []int{3}
 }
 
+// SessionStatus represents the lifecycle status of a registered worker session.
+type SessionStatus int32
+
+const (
+	SessionStatus_SESSION_STATUS_UNSPECIFIED SessionStatus = 0
+	SessionStatus_SESSION_STATUS_ACTIVE      SessionStatus = 1
+	SessionStatus_SESSION_STATUS_INACTIVE    SessionStatus = 2
+	SessionStatus_SESSION_STATUS_REVOKED     SessionStatus = 3
+)
+
+// Enum value maps for SessionStatus.
+var (
+	SessionStatus_name = map[int32]string{
+		0: "SESSION_STATUS_UNSPECIFIED",
+		1: "SESSION_STATUS_ACTIVE",
+		2: "SESSION_STATUS_INACTIVE",
+		3: "SESSION_STATUS_REVOKED",
+	}
+	SessionStatus_value = map[string]int32{
+		"SESSION_STATUS_UNSPECIFIED": 0,
+		"SESSION_STATUS_ACTIVE":      1,
+		"SESSION_STATUS_INACTIVE":    2,
+		"SESSION_STATUS_REVOKED":     3,
+	}
+)
+
+func (x SessionStatus) Enum() *SessionStatus {
+	p := new(SessionStatus)
+	*p = x
+	return p
+}
+
+func (x SessionStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SessionStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_nexus_v1_types_proto_enumTypes[4].Descriptor()
+}
+
+func (SessionStatus) Type() protoreflect.EnumType {
+	return &file_nexus_v1_types_proto_enumTypes[4]
+}
+
+func (x SessionStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SessionStatus.Descriptor instead.
+func (SessionStatus) EnumDescriptor() ([]byte, []int) {
+	return file_nexus_v1_types_proto_rawDescGZIP(), []int{4}
+}
+
+// ActivitySource distinguishes persisted database records from derived summaries.
+type ActivitySource int32
+
+const (
+	ActivitySource_ACTIVITY_SOURCE_UNSPECIFIED   ActivitySource = 0
+	ActivitySource_ACTIVITY_SOURCE_AUTHORITATIVE ActivitySource = 1
+	ActivitySource_ACTIVITY_SOURCE_DERIVED       ActivitySource = 2
+)
+
+// Enum value maps for ActivitySource.
+var (
+	ActivitySource_name = map[int32]string{
+		0: "ACTIVITY_SOURCE_UNSPECIFIED",
+		1: "ACTIVITY_SOURCE_AUTHORITATIVE",
+		2: "ACTIVITY_SOURCE_DERIVED",
+	}
+	ActivitySource_value = map[string]int32{
+		"ACTIVITY_SOURCE_UNSPECIFIED":   0,
+		"ACTIVITY_SOURCE_AUTHORITATIVE": 1,
+		"ACTIVITY_SOURCE_DERIVED":       2,
+	}
+)
+
+func (x ActivitySource) Enum() *ActivitySource {
+	p := new(ActivitySource)
+	*p = x
+	return p
+}
+
+func (x ActivitySource) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ActivitySource) Descriptor() protoreflect.EnumDescriptor {
+	return file_nexus_v1_types_proto_enumTypes[5].Descriptor()
+}
+
+func (ActivitySource) Type() protoreflect.EnumType {
+	return &file_nexus_v1_types_proto_enumTypes[5]
+}
+
+func (x ActivitySource) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ActivitySource.Descriptor instead.
+func (ActivitySource) EnumDescriptor() ([]byte, []int) {
+	return file_nexus_v1_types_proto_rawDescGZIP(), []int{5}
+}
+
+// ActivitySeverity classifies operational activity items.
+type ActivitySeverity int32
+
+const (
+	ActivitySeverity_ACTIVITY_SEVERITY_UNSPECIFIED ActivitySeverity = 0
+	ActivitySeverity_ACTIVITY_SEVERITY_INFO        ActivitySeverity = 1
+	ActivitySeverity_ACTIVITY_SEVERITY_WARNING     ActivitySeverity = 2
+	ActivitySeverity_ACTIVITY_SEVERITY_ERROR       ActivitySeverity = 3
+)
+
+// Enum value maps for ActivitySeverity.
+var (
+	ActivitySeverity_name = map[int32]string{
+		0: "ACTIVITY_SEVERITY_UNSPECIFIED",
+		1: "ACTIVITY_SEVERITY_INFO",
+		2: "ACTIVITY_SEVERITY_WARNING",
+		3: "ACTIVITY_SEVERITY_ERROR",
+	}
+	ActivitySeverity_value = map[string]int32{
+		"ACTIVITY_SEVERITY_UNSPECIFIED": 0,
+		"ACTIVITY_SEVERITY_INFO":        1,
+		"ACTIVITY_SEVERITY_WARNING":     2,
+		"ACTIVITY_SEVERITY_ERROR":       3,
+	}
+)
+
+func (x ActivitySeverity) Enum() *ActivitySeverity {
+	p := new(ActivitySeverity)
+	*p = x
+	return p
+}
+
+func (x ActivitySeverity) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ActivitySeverity) Descriptor() protoreflect.EnumDescriptor {
+	return file_nexus_v1_types_proto_enumTypes[6].Descriptor()
+}
+
+func (ActivitySeverity) Type() protoreflect.EnumType {
+	return &file_nexus_v1_types_proto_enumTypes[6]
+}
+
+func (x ActivitySeverity) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ActivitySeverity.Descriptor instead.
+func (ActivitySeverity) EnumDescriptor() ([]byte, []int) {
+	return file_nexus_v1_types_proto_rawDescGZIP(), []int{6}
+}
+
 // CountPrimesParams defines typed inclusive numerical range parameters for the count_primes_v1 workload.
 // Arbitrary shell commands, uploaded executables, scripts, and untrusted payloads are not supported.
 type CountPrimesParams struct {
@@ -778,7 +934,21 @@ const file_nexus_v1_types_proto_rawDesc = "" +
 	"\x1aFAILURE_CODE_LEASE_EXPIRED\x10\x04\x12\x1a\n" +
 	"\x16FAILURE_CODE_CANCELLED\x10\x05\x12\x1c\n" +
 	"\x18FAILURE_CODE_WORKER_LOST\x10\x06\x12\x19\n" +
-	"\x15FAILURE_CODE_INTERNAL\x10\aB6Z4github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1b\x06proto3"
+	"\x15FAILURE_CODE_INTERNAL\x10\a*\x83\x01\n" +
+	"\rSessionStatus\x12\x1e\n" +
+	"\x1aSESSION_STATUS_UNSPECIFIED\x10\x00\x12\x19\n" +
+	"\x15SESSION_STATUS_ACTIVE\x10\x01\x12\x1b\n" +
+	"\x17SESSION_STATUS_INACTIVE\x10\x02\x12\x1a\n" +
+	"\x16SESSION_STATUS_REVOKED\x10\x03*q\n" +
+	"\x0eActivitySource\x12\x1f\n" +
+	"\x1bACTIVITY_SOURCE_UNSPECIFIED\x10\x00\x12!\n" +
+	"\x1dACTIVITY_SOURCE_AUTHORITATIVE\x10\x01\x12\x1b\n" +
+	"\x17ACTIVITY_SOURCE_DERIVED\x10\x02*\x8d\x01\n" +
+	"\x10ActivitySeverity\x12!\n" +
+	"\x1dACTIVITY_SEVERITY_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16ACTIVITY_SEVERITY_INFO\x10\x01\x12\x1d\n" +
+	"\x19ACTIVITY_SEVERITY_WARNING\x10\x02\x12\x1b\n" +
+	"\x17ACTIVITY_SEVERITY_ERROR\x10\x03B6Z4github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1b\x06proto3"
 
 var (
 	file_nexus_v1_types_proto_rawDescOnce sync.Once
@@ -792,25 +962,28 @@ func file_nexus_v1_types_proto_rawDescGZIP() []byte {
 	return file_nexus_v1_types_proto_rawDescData
 }
 
-var file_nexus_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
+var file_nexus_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
 var file_nexus_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
 var file_nexus_v1_types_proto_goTypes = []any{
 	(JobState)(0),             // 0: nexus.v1.JobState
 	(TaskState)(0),            // 1: nexus.v1.TaskState
 	(AttemptState)(0),         // 2: nexus.v1.AttemptState
 	(FailureCode)(0),          // 3: nexus.v1.FailureCode
-	(*CountPrimesParams)(nil), // 4: nexus.v1.CountPrimesParams
-	(*CountPrimesResult)(nil), // 5: nexus.v1.CountPrimesResult
-	(*JobProgress)(nil),       // 6: nexus.v1.JobProgress
-	(*TaskResult)(nil),        // 7: nexus.v1.TaskResult
-	(*TaskFailure)(nil),       // 8: nexus.v1.TaskFailure
-	(*JobResult)(nil),         // 9: nexus.v1.JobResult
-	(*JobFailure)(nil),        // 10: nexus.v1.JobFailure
+	(SessionStatus)(0),        // 4: nexus.v1.SessionStatus
+	(ActivitySource)(0),       // 5: nexus.v1.ActivitySource
+	(ActivitySeverity)(0),     // 6: nexus.v1.ActivitySeverity
+	(*CountPrimesParams)(nil), // 7: nexus.v1.CountPrimesParams
+	(*CountPrimesResult)(nil), // 8: nexus.v1.CountPrimesResult
+	(*JobProgress)(nil),       // 9: nexus.v1.JobProgress
+	(*TaskResult)(nil),        // 10: nexus.v1.TaskResult
+	(*TaskFailure)(nil),       // 11: nexus.v1.TaskFailure
+	(*JobResult)(nil),         // 12: nexus.v1.JobResult
+	(*JobFailure)(nil),        // 13: nexus.v1.JobFailure
 }
 var file_nexus_v1_types_proto_depIdxs = []int32{
-	5, // 0: nexus.v1.TaskResult.count_primes:type_name -> nexus.v1.CountPrimesResult
+	8, // 0: nexus.v1.TaskResult.count_primes:type_name -> nexus.v1.CountPrimesResult
 	3, // 1: nexus.v1.TaskFailure.code:type_name -> nexus.v1.FailureCode
-	5, // 2: nexus.v1.JobResult.count_primes:type_name -> nexus.v1.CountPrimesResult
+	8, // 2: nexus.v1.JobResult.count_primes:type_name -> nexus.v1.CountPrimesResult
 	3, // 3: nexus.v1.JobFailure.code:type_name -> nexus.v1.FailureCode
 	4, // [4:4] is the sub-list for method output_type
 	4, // [4:4] is the sub-list for method input_type
@@ -835,7 +1008,7 @@ func file_nexus_v1_types_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexus_v1_types_proto_rawDesc), len(file_nexus_v1_types_proto_rawDesc)),
-			NumEnums:      4,
+			NumEnums:      7,
 			NumMessages:   7,
 			NumExtensions: 0,
 			NumServices:   0,

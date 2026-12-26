@@ -4,15 +4,16 @@ NexusGrid is an open-source distributed computing engine designed for parallel w
 
 ## Development Status
 
-NexusGrid has implemented **Phase 05 (Secure Multi-Machine Computing)** on top of Phases 00–04:
+NexusGrid has implemented **Phase 06 (Dashboard, Management API, Enhanced CLI & Python SDK)** on top of Phases 00–05:
 
-- Versioned Protobuf and gRPC communication contracts (`api/nexus/v1/`)
+- Versioned Protobuf and gRPC contracts (`api/nexus/v1/`) including `JobService` management extensions and `ManagementService`
 - Centralized gRPC controller (`cmd/controller`, `internal/controller`) with `loopback` and `mtls` security modes
-- Mutual TLS 1.2+ transport with strict X.509 EKU and `nexusgrid://<role>/<id>` URI SAN authentication (`internal/security`)
-- Central RBAC enforcement and store-level client job ownership & worker session/attempt binding
-- Durable PostgreSQL persistence (`internal/store/postgres`) with versioned migrations (`0001`–`0003`) and controller crash recovery
-- Portable certificate provisioning (`nexus cert` and `scripts/gen-certs.{ps1,sh}`)
-- Concurrent worker runtime (`cmd/worker`, `internal/worker`) with network-aware lease timing
+- Mutual TLS 1.2+ transport with strict X.509 EKU and `nexusgrid://<role>/<id>` URI SAN authentication (`client`, `worker`, `observer`)
+- Loopback-only secure browser gateway (`cmd/gateway`, `internal/gateway`) with one-time bootstrap authentication, `HttpOnly` sessions, CSRF, and CSP
+- Operational React + TypeScript dashboard and public landing page (`web/`)
+- Enhanced `nexus` CLI (`list`, `status`, `workers`, `cluster`, `events`, `--json`)
+- Installable Python SDK (`sdk/python/`, `nexusgrid-sdk`)
+- Durable PostgreSQL persistence (`internal/store/postgres`) with versioned migrations (`0001`–`0004`) and controller crash recovery
 
 ## Documentation
 
@@ -21,6 +22,9 @@ NexusGrid has implemented **Phase 05 (Secure Multi-Machine Computing)** on top o
 - [Development Setup](docs/development.md)
 - [Security Architecture](docs/security.md)
 - [Multi-Machine Setup](docs/multi-machine-setup.md)
+- [Dashboard & Gateway](docs/dashboard.md)
+- [Enhanced CLI](docs/cli.md)
+- [Python SDK](docs/python-sdk.md)
 
 ## Quick Start (Trusted Localhost)
 

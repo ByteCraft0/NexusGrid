@@ -29,7 +29,7 @@ func TestRPCServiceDefinitions(t *testing.T) {
 	if JobService_ServiceDesc.ServiceName != "nexus.v1.JobService" {
 		t.Fatalf("unexpected JobService name: %q", JobService_ServiceDesc.ServiceName)
 	}
-	wantJobMethods := []string{"SubmitJob", "GetJob", "CancelJob"}
+	wantJobMethods := []string{"SubmitJob", "GetJob", "CancelJob", "ListJobs", "ListClientActivity"}
 	if len(JobService_ServiceDesc.Methods) != len(wantJobMethods) {
 		t.Fatalf("JobService methods = %d, want %d", len(JobService_ServiceDesc.Methods), len(wantJobMethods))
 	}
@@ -49,6 +49,19 @@ func TestRPCServiceDefinitions(t *testing.T) {
 	for i, name := range wantWorkerMethods {
 		if WorkerService_ServiceDesc.Methods[i].MethodName != name {
 			t.Fatalf("WorkerService method[%d] = %q, want %q", i, WorkerService_ServiceDesc.Methods[i].MethodName, name)
+		}
+	}
+
+	if ManagementService_ServiceDesc.ServiceName != "nexus.v1.ManagementService" {
+		t.Fatalf("unexpected ManagementService name: %q", ManagementService_ServiceDesc.ServiceName)
+	}
+	wantMgmtMethods := []string{"GetControllerInfo", "GetClusterSummary", "ListWorkers", "GetWorker", "ListClusterActivity"}
+	if len(ManagementService_ServiceDesc.Methods) != len(wantMgmtMethods) {
+		t.Fatalf("ManagementService methods = %d, want %d", len(ManagementService_ServiceDesc.Methods), len(wantMgmtMethods))
+	}
+	for i, name := range wantMgmtMethods {
+		if ManagementService_ServiceDesc.Methods[i].MethodName != name {
+			t.Fatalf("ManagementService method[%d] = %q, want %q", i, ManagementService_ServiceDesc.Methods[i].MethodName, name)
 		}
 	}
 }

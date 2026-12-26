@@ -24,6 +24,8 @@ func runCertCommand(args []string, stdout, stderr io.Writer) int {
 		return runCertIssueLeaf(security.RoleWorker, args[1:], stdout, stderr)
 	case "issue-client":
 		return runCertIssueLeaf(security.RoleClient, args[1:], stdout, stderr)
+	case "issue-observer":
+		return runCertIssueLeaf(security.RoleObserver, args[1:], stdout, stderr)
 	case "inspect":
 		return runCertInspect(args[1:], stdout, stderr)
 	default:
@@ -39,6 +41,7 @@ func printCertUsage(w io.Writer) {
 	fmt.Fprintln(w, "  nexus cert issue-controller --ca-cert <ca.crt> --ca-key <ca.key> --out-dir <dir> [--name controller] [--dns localhost,ctrl.lan] [--ip 127.0.0.1] [--days 90] [--force]")
 	fmt.Fprintln(w, "  nexus cert issue-worker --ca-cert <ca.crt> --ca-key <ca.key> --out-dir <dir> --id <worker-id> [--days 90] [--force]")
 	fmt.Fprintln(w, "  nexus cert issue-client --ca-cert <ca.crt> --ca-key <ca.key> --out-dir <dir> --id <client-id> [--days 90] [--force]")
+	fmt.Fprintln(w, "  nexus cert issue-observer --ca-cert <ca.crt> --ca-key <ca.key> --out-dir <dir> --id <observer-id> [--days 90] [--force]")
 	fmt.Fprintln(w, "  nexus cert inspect --cert <path.crt>")
 }
 
@@ -140,9 +143,12 @@ func runCertIssueLeaf(role security.Role, args []string, stdout, stderr io.Write
 	}
 	var certPath, keyPath string
 	var err error
-	if role == security.RoleWorker {
+	switch role {
+	case security.RoleWorker:
 		certPath, keyPath, err = security.IssueWorkerCert(caCert, caKey, outDir, id, days, force)
-	} else {
+	case security.RoleObserver:
+		certPath, keyPath, err = security.IssueObserverCert(caCert, caKey, outDir, id, days, force)
+	default:
 		certPath, keyPath, err = security.IssueClientCert(caCert, caKey, outDir, id, days, force)
 	}
 	if err != nil {

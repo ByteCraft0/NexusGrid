@@ -2,6 +2,9 @@
 /bin/
 /dist/
 /build/
+web/dist/
+sdk/python/dist/
+*.egg-info/
 *.exe
 *.test
 *.out
@@ -34,3 +37,7 @@ Thumbs.db
 
 # Logs
 *.log
+
+# Generated build artifacts
+*.tsbuildinfo
+sdk/python/build/

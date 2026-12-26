@@ -273,12 +273,15 @@ type GetJobResponse struct {
 	//
 	//	*GetJobResponse_Result
 	//	*GetJobResponse_Failure
-	Outcome        isGetJobResponse_Outcome `protobuf_oneof:"outcome"`
-	Tasks          []*TaskStatus            `protobuf:"bytes,12,rep,name=tasks,proto3" json:"tasks,omitempty"`
-	TasksTruncated bool                     `protobuf:"varint,13,opt,name=tasks_truncated,json=tasksTruncated,proto3" json:"tasks_truncated,omitempty"`
-	NextTaskOffset int32                    `protobuf:"varint,14,opt,name=next_task_offset,json=nextTaskOffset,proto3" json:"next_task_offset,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	Outcome           isGetJobResponse_Outcome `protobuf_oneof:"outcome"`
+	Tasks             []*TaskStatus            `protobuf:"bytes,12,rep,name=tasks,proto3" json:"tasks,omitempty"`
+	TasksTruncated    bool                     `protobuf:"varint,13,opt,name=tasks_truncated,json=tasksTruncated,proto3" json:"tasks_truncated,omitempty"`
+	NextTaskOffset    int32                    `protobuf:"varint,14,opt,name=next_task_offset,json=nextTaskOffset,proto3" json:"next_task_offset,omitempty"`
+	CountPrimesParams *CountPrimesParams       `protobuf:"bytes,15,opt,name=count_primes_params,json=countPrimesParams,proto3" json:"count_primes_params,omitempty"`
+	ChunkSize         int64                    `protobuf:"varint,16,opt,name=chunk_size,json=chunkSize,proto3" json:"chunk_size,omitempty"`
+	OwnerId           string                   `protobuf:"bytes,17,opt,name=owner_id,json=ownerId,proto3" json:"owner_id,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *GetJobResponse) Reset() {
@@ -413,6 +416,27 @@ func (x *GetJobResponse) GetNextTaskOffset() int32 {
 	return 0
 }
 
+func (x *GetJobResponse) GetCountPrimesParams() *CountPrimesParams {
+	if x != nil {
+		return x.CountPrimesParams
+	}
+	return nil
+}
+
+func (x *GetJobResponse) GetChunkSize() int64 {
+	if x != nil {
+		return x.ChunkSize
+	}
+	return 0
+}
+
+func (x *GetJobResponse) GetOwnerId() string {
+	if x != nil {
+		return x.OwnerId
+	}
+	return ""
+}
+
 type isGetJobResponse_Outcome interface {
 	isGetJobResponse_Outcome()
 }
@@ -429,24 +453,186 @@ func (*GetJobResponse_Result) isGetJobResponse_Outcome() {}
 
 func (*GetJobResponse_Failure) isGetJobResponse_Outcome() {}
 
+// AttemptSummary exposes bounded, authoritative attempt history for a task.
+type AttemptSummary struct {
+	state           protoimpl.MessageState `protogen:"open.v1"`
+	AttemptId       string                 `protobuf:"bytes,1,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	AttemptNumber   int32                  `protobuf:"varint,2,opt,name=attempt_number,json=attemptNumber,proto3" json:"attempt_number,omitempty"`
+	WorkerId        string                 `protobuf:"bytes,3,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	SessionId       string                 `protobuf:"bytes,4,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	SlotId          string                 `protobuf:"bytes,5,opt,name=slot_id,json=slotId,proto3" json:"slot_id,omitempty"`
+	State           AttemptState           `protobuf:"varint,6,opt,name=state,proto3,enum=nexus.v1.AttemptState" json:"state,omitempty"`
+	CreatedAt       *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt       *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	CompletedAt     *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	LeaseExpiresAt  *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=lease_expires_at,json=leaseExpiresAt,proto3" json:"lease_expires_at,omitempty"`
+	HardDeadline    *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=hard_deadline,json=hardDeadline,proto3" json:"hard_deadline,omitempty"`
+	Result          *TaskResult            `protobuf:"bytes,12,opt,name=result,proto3" json:"result,omitempty"`
+	Failure         *TaskFailure           `protobuf:"bytes,13,opt,name=failure,proto3" json:"failure,omitempty"`
+	ReportedFailure *TaskFailure           `protobuf:"bytes,14,opt,name=reported_failure,json=reportedFailure,proto3" json:"reported_failure,omitempty"`
+	PrincipalId     string                 `protobuf:"bytes,15,opt,name=principal_id,json=principalId,proto3" json:"principal_id,omitempty"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
+}
+
+func (x *AttemptSummary) Reset() {
+	*x = AttemptSummary{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AttemptSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AttemptSummary) ProtoMessage() {}
+
+func (x *AttemptSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AttemptSummary.ProtoReflect.Descriptor instead.
+func (*AttemptSummary) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *AttemptSummary) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *AttemptSummary) GetAttemptNumber() int32 {
+	if x != nil {
+		return x.AttemptNumber
+	}
+	return 0
+}
+
+func (x *AttemptSummary) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *AttemptSummary) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *AttemptSummary) GetSlotId() string {
+	if x != nil {
+		return x.SlotId
+	}
+	return ""
+}
+
+func (x *AttemptSummary) GetState() AttemptState {
+	if x != nil {
+		return x.State
+	}
+	return AttemptState_ATTEMPT_STATE_UNSPECIFIED
+}
+
+func (x *AttemptSummary) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetCompletedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CompletedAt
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetLeaseExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.LeaseExpiresAt
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetHardDeadline() *timestamppb.Timestamp {
+	if x != nil {
+		return x.HardDeadline
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetResult() *TaskResult {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetFailure() *TaskFailure {
+	if x != nil {
+		return x.Failure
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetReportedFailure() *TaskFailure {
+	if x != nil {
+		return x.ReportedFailure
+	}
+	return nil
+}
+
+func (x *AttemptSummary) GetPrincipalId() string {
+	if x != nil {
+		return x.PrincipalId
+	}
+	return ""
+}
+
 // TaskStatus exposes recovery-aware per-task execution and retry metadata.
 type TaskStatus struct {
-	state            protoimpl.MessageState `protogen:"open.v1"`
-	TaskId           string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
-	State            TaskState              `protobuf:"varint,2,opt,name=state,proto3,enum=nexus.v1.TaskState" json:"state,omitempty"`
-	AttemptCount     int32                  `protobuf:"varint,3,opt,name=attempt_count,json=attemptCount,proto3" json:"attempt_count,omitempty"`
-	CurrentAttemptId string                 `protobuf:"bytes,4,opt,name=current_attempt_id,json=currentAttemptId,proto3" json:"current_attempt_id,omitempty"`
-	WorkerId         string                 `protobuf:"bytes,5,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
-	SessionId        string                 `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
-	RetryReadyAt     *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=retry_ready_at,json=retryReadyAt,proto3" json:"retry_ready_at,omitempty"`
-	LastFailure      *TaskFailure           `protobuf:"bytes,8,opt,name=last_failure,json=lastFailure,proto3" json:"last_failure,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	TaskId            string                 `protobuf:"bytes,1,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	State             TaskState              `protobuf:"varint,2,opt,name=state,proto3,enum=nexus.v1.TaskState" json:"state,omitempty"`
+	AttemptCount      int32                  `protobuf:"varint,3,opt,name=attempt_count,json=attemptCount,proto3" json:"attempt_count,omitempty"`
+	CurrentAttemptId  string                 `protobuf:"bytes,4,opt,name=current_attempt_id,json=currentAttemptId,proto3" json:"current_attempt_id,omitempty"`
+	WorkerId          string                 `protobuf:"bytes,5,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	SessionId         string                 `protobuf:"bytes,6,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	RetryReadyAt      *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=retry_ready_at,json=retryReadyAt,proto3" json:"retry_ready_at,omitempty"`
+	LastFailure       *TaskFailure           `protobuf:"bytes,8,opt,name=last_failure,json=lastFailure,proto3" json:"last_failure,omitempty"`
+	CountPrimesParams *CountPrimesParams     `protobuf:"bytes,9,opt,name=count_primes_params,json=countPrimesParams,proto3" json:"count_primes_params,omitempty"`
+	CountPrimesResult *CountPrimesResult     `protobuf:"bytes,10,opt,name=count_primes_result,json=countPrimesResult,proto3" json:"count_primes_result,omitempty"`
+	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	CompletedAt       *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	Attempts          []*AttemptSummary      `protobuf:"bytes,13,rep,name=attempts,proto3" json:"attempts,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *TaskStatus) Reset() {
 	*x = TaskStatus{}
-	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -458,7 +644,7 @@ func (x *TaskStatus) String() string {
 func (*TaskStatus) ProtoMessage() {}
 
 func (x *TaskStatus) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_job_service_proto_msgTypes[4]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -471,7 +657,7 @@ func (x *TaskStatus) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TaskStatus.ProtoReflect.Descriptor instead.
 func (*TaskStatus) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{4}
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *TaskStatus) GetTaskId() string {
@@ -530,6 +716,41 @@ func (x *TaskStatus) GetLastFailure() *TaskFailure {
 	return nil
 }
 
+func (x *TaskStatus) GetCountPrimesParams() *CountPrimesParams {
+	if x != nil {
+		return x.CountPrimesParams
+	}
+	return nil
+}
+
+func (x *TaskStatus) GetCountPrimesResult() *CountPrimesResult {
+	if x != nil {
+		return x.CountPrimesResult
+	}
+	return nil
+}
+
+func (x *TaskStatus) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *TaskStatus) GetCompletedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CompletedAt
+	}
+	return nil
+}
+
+func (x *TaskStatus) GetAttempts() []*AttemptSummary {
+	if x != nil {
+		return x.Attempts
+	}
+	return nil
+}
+
 // CancelJobRequest requests cancellation of an active or pending job.
 type CancelJobRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -541,7 +762,7 @@ type CancelJobRequest struct {
 
 func (x *CancelJobRequest) Reset() {
 	*x = CancelJobRequest{}
-	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -553,7 +774,7 @@ func (x *CancelJobRequest) String() string {
 func (*CancelJobRequest) ProtoMessage() {}
 
 func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_job_service_proto_msgTypes[5]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -566,7 +787,7 @@ func (x *CancelJobRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobRequest.ProtoReflect.Descriptor instead.
 func (*CancelJobRequest) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{5}
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CancelJobRequest) GetJobId() string {
@@ -595,7 +816,7 @@ type CancelJobResponse struct {
 
 func (x *CancelJobResponse) Reset() {
 	*x = CancelJobResponse{}
-	mi := &file_nexus_v1_job_service_proto_msgTypes[6]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -607,7 +828,7 @@ func (x *CancelJobResponse) String() string {
 func (*CancelJobResponse) ProtoMessage() {}
 
 func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_nexus_v1_job_service_proto_msgTypes[6]
+	mi := &file_nexus_v1_job_service_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -620,7 +841,7 @@ func (x *CancelJobResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CancelJobResponse.ProtoReflect.Descriptor instead.
 func (*CancelJobResponse) Descriptor() ([]byte, []int) {
-	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{6}
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CancelJobResponse) GetJobId() string {
@@ -642,6 +863,687 @@ func (x *CancelJobResponse) GetCancelledAt() *timestamppb.Timestamp {
 		return x.CancelledAt
 	}
 	return nil
+}
+
+// ListJobsRequest queries jobs owned by the authenticated client.
+type ListJobsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Search        string                 `protobuf:"bytes,1,opt,name=search,proto3" json:"search,omitempty"`
+	StateFilter   JobState               `protobuf:"varint,2,opt,name=state_filter,json=stateFilter,proto3,enum=nexus.v1.JobState" json:"state_filter,omitempty"`
+	PageSize      int32                  `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Offset        int32                  `protobuf:"varint,4,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListJobsRequest) Reset() {
+	*x = ListJobsRequest{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListJobsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListJobsRequest) ProtoMessage() {}
+
+func (x *ListJobsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListJobsRequest.ProtoReflect.Descriptor instead.
+func (*ListJobsRequest) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *ListJobsRequest) GetSearch() string {
+	if x != nil {
+		return x.Search
+	}
+	return ""
+}
+
+func (x *ListJobsRequest) GetStateFilter() JobState {
+	if x != nil {
+		return x.StateFilter
+	}
+	return JobState_JOB_STATE_UNSPECIFIED
+}
+
+func (x *ListJobsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListJobsRequest) GetOffset() int32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+// JobSummary represents a compact, owner-scoped job record for list views.
+type JobSummary struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	JobId             string                 `protobuf:"bytes,1,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	RequestId         string                 `protobuf:"bytes,2,opt,name=request_id,json=requestId,proto3" json:"request_id,omitempty"`
+	Workload          string                 `protobuf:"bytes,3,opt,name=workload,proto3" json:"workload,omitempty"`
+	State             JobState               `protobuf:"varint,4,opt,name=state,proto3,enum=nexus.v1.JobState" json:"state,omitempty"`
+	Progress          *JobProgress           `protobuf:"bytes,5,opt,name=progress,proto3" json:"progress,omitempty"`
+	CreatedAt         *timestamppb.Timestamp `protobuf:"bytes,6,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt         *timestamppb.Timestamp `protobuf:"bytes,7,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	CompletedAt       *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=completed_at,json=completedAt,proto3" json:"completed_at,omitempty"`
+	ChunkSize         int64                  `protobuf:"varint,9,opt,name=chunk_size,json=chunkSize,proto3" json:"chunk_size,omitempty"`
+	CountPrimesParams *CountPrimesParams     `protobuf:"bytes,10,opt,name=count_primes_params,json=countPrimesParams,proto3" json:"count_primes_params,omitempty"`
+	// Types that are valid to be assigned to Outcome:
+	//
+	//	*JobSummary_Result
+	//	*JobSummary_Failure
+	Outcome       isJobSummary_Outcome `protobuf_oneof:"outcome"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobSummary) Reset() {
+	*x = JobSummary{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobSummary) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobSummary) ProtoMessage() {}
+
+func (x *JobSummary) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobSummary.ProtoReflect.Descriptor instead.
+func (*JobSummary) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *JobSummary) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *JobSummary) GetRequestId() string {
+	if x != nil {
+		return x.RequestId
+	}
+	return ""
+}
+
+func (x *JobSummary) GetWorkload() string {
+	if x != nil {
+		return x.Workload
+	}
+	return ""
+}
+
+func (x *JobSummary) GetState() JobState {
+	if x != nil {
+		return x.State
+	}
+	return JobState_JOB_STATE_UNSPECIFIED
+}
+
+func (x *JobSummary) GetProgress() *JobProgress {
+	if x != nil {
+		return x.Progress
+	}
+	return nil
+}
+
+func (x *JobSummary) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *JobSummary) GetUpdatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.UpdatedAt
+	}
+	return nil
+}
+
+func (x *JobSummary) GetCompletedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CompletedAt
+	}
+	return nil
+}
+
+func (x *JobSummary) GetChunkSize() int64 {
+	if x != nil {
+		return x.ChunkSize
+	}
+	return 0
+}
+
+func (x *JobSummary) GetCountPrimesParams() *CountPrimesParams {
+	if x != nil {
+		return x.CountPrimesParams
+	}
+	return nil
+}
+
+func (x *JobSummary) GetOutcome() isJobSummary_Outcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return nil
+}
+
+func (x *JobSummary) GetResult() *JobResult {
+	if x != nil {
+		if x, ok := x.Outcome.(*JobSummary_Result); ok {
+			return x.Result
+		}
+	}
+	return nil
+}
+
+func (x *JobSummary) GetFailure() *JobFailure {
+	if x != nil {
+		if x, ok := x.Outcome.(*JobSummary_Failure); ok {
+			return x.Failure
+		}
+	}
+	return nil
+}
+
+type isJobSummary_Outcome interface {
+	isJobSummary_Outcome()
+}
+
+type JobSummary_Result struct {
+	Result *JobResult `protobuf:"bytes,11,opt,name=result,proto3,oneof"`
+}
+
+type JobSummary_Failure struct {
+	Failure *JobFailure `protobuf:"bytes,12,opt,name=failure,proto3,oneof"`
+}
+
+func (*JobSummary_Result) isJobSummary_Outcome() {}
+
+func (*JobSummary_Failure) isJobSummary_Outcome() {}
+
+// JobStateCounts summarizes total owned jobs by state.
+type JobStateCounts struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Total         int32                  `protobuf:"varint,1,opt,name=total,proto3" json:"total,omitempty"`
+	Pending       int32                  `protobuf:"varint,2,opt,name=pending,proto3" json:"pending,omitempty"`
+	Running       int32                  `protobuf:"varint,3,opt,name=running,proto3" json:"running,omitempty"`
+	Completed     int32                  `protobuf:"varint,4,opt,name=completed,proto3" json:"completed,omitempty"`
+	Failed        int32                  `protobuf:"varint,5,opt,name=failed,proto3" json:"failed,omitempty"`
+	Cancelled     int32                  `protobuf:"varint,6,opt,name=cancelled,proto3" json:"cancelled,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *JobStateCounts) Reset() {
+	*x = JobStateCounts{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *JobStateCounts) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*JobStateCounts) ProtoMessage() {}
+
+func (x *JobStateCounts) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use JobStateCounts.ProtoReflect.Descriptor instead.
+func (*JobStateCounts) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *JobStateCounts) GetTotal() int32 {
+	if x != nil {
+		return x.Total
+	}
+	return 0
+}
+
+func (x *JobStateCounts) GetPending() int32 {
+	if x != nil {
+		return x.Pending
+	}
+	return 0
+}
+
+func (x *JobStateCounts) GetRunning() int32 {
+	if x != nil {
+		return x.Running
+	}
+	return 0
+}
+
+func (x *JobStateCounts) GetCompleted() int32 {
+	if x != nil {
+		return x.Completed
+	}
+	return 0
+}
+
+func (x *JobStateCounts) GetFailed() int32 {
+	if x != nil {
+		return x.Failed
+	}
+	return 0
+}
+
+func (x *JobStateCounts) GetCancelled() int32 {
+	if x != nil {
+		return x.Cancelled
+	}
+	return 0
+}
+
+// ListJobsResponse returns a bounded page of owner-scoped jobs.
+type ListJobsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Jobs          []*JobSummary          `protobuf:"bytes,1,rep,name=jobs,proto3" json:"jobs,omitempty"`
+	TotalCount    int32                  `protobuf:"varint,2,opt,name=total_count,json=totalCount,proto3" json:"total_count,omitempty"`
+	NextOffset    int32                  `protobuf:"varint,3,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
+	HasMore       bool                   `protobuf:"varint,4,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	StateCounts   *JobStateCounts        `protobuf:"bytes,5,opt,name=state_counts,json=stateCounts,proto3" json:"state_counts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListJobsResponse) Reset() {
+	*x = ListJobsResponse{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListJobsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListJobsResponse) ProtoMessage() {}
+
+func (x *ListJobsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListJobsResponse.ProtoReflect.Descriptor instead.
+func (*ListJobsResponse) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *ListJobsResponse) GetJobs() []*JobSummary {
+	if x != nil {
+		return x.Jobs
+	}
+	return nil
+}
+
+func (x *ListJobsResponse) GetTotalCount() int32 {
+	if x != nil {
+		return x.TotalCount
+	}
+	return 0
+}
+
+func (x *ListJobsResponse) GetNextOffset() int32 {
+	if x != nil {
+		return x.NextOffset
+	}
+	return 0
+}
+
+func (x *ListJobsResponse) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
+}
+
+func (x *ListJobsResponse) GetStateCounts() *JobStateCounts {
+	if x != nil {
+		return x.StateCounts
+	}
+	return nil
+}
+
+// ActivityEvent represents a chronological operational event derived from store records.
+type ActivityEvent struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	EventId       string                 `protobuf:"bytes,1,opt,name=event_id,json=eventId,proto3" json:"event_id,omitempty"`
+	EventType     string                 `protobuf:"bytes,2,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	Severity      ActivitySeverity       `protobuf:"varint,3,opt,name=severity,proto3,enum=nexus.v1.ActivitySeverity" json:"severity,omitempty"`
+	Source        ActivitySource         `protobuf:"varint,4,opt,name=source,proto3,enum=nexus.v1.ActivitySource" json:"source,omitempty"`
+	Timestamp     *timestamppb.Timestamp `protobuf:"bytes,5,opt,name=timestamp,proto3" json:"timestamp,omitempty"`
+	JobId         string                 `protobuf:"bytes,6,opt,name=job_id,json=jobId,proto3" json:"job_id,omitempty"`
+	TaskId        string                 `protobuf:"bytes,7,opt,name=task_id,json=taskId,proto3" json:"task_id,omitempty"`
+	AttemptId     string                 `protobuf:"bytes,8,opt,name=attempt_id,json=attemptId,proto3" json:"attempt_id,omitempty"`
+	WorkerId      string                 `protobuf:"bytes,9,opt,name=worker_id,json=workerId,proto3" json:"worker_id,omitempty"`
+	SessionId     string                 `protobuf:"bytes,10,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Summary       string                 `protobuf:"bytes,11,opt,name=summary,proto3" json:"summary,omitempty"`
+	Detail        string                 `protobuf:"bytes,12,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActivityEvent) Reset() {
+	*x = ActivityEvent{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActivityEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActivityEvent) ProtoMessage() {}
+
+func (x *ActivityEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActivityEvent.ProtoReflect.Descriptor instead.
+func (*ActivityEvent) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *ActivityEvent) GetEventId() string {
+	if x != nil {
+		return x.EventId
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetEventType() string {
+	if x != nil {
+		return x.EventType
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetSeverity() ActivitySeverity {
+	if x != nil {
+		return x.Severity
+	}
+	return ActivitySeverity_ACTIVITY_SEVERITY_UNSPECIFIED
+}
+
+func (x *ActivityEvent) GetSource() ActivitySource {
+	if x != nil {
+		return x.Source
+	}
+	return ActivitySource_ACTIVITY_SOURCE_UNSPECIFIED
+}
+
+func (x *ActivityEvent) GetTimestamp() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Timestamp
+	}
+	return nil
+}
+
+func (x *ActivityEvent) GetJobId() string {
+	if x != nil {
+		return x.JobId
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetTaskId() string {
+	if x != nil {
+		return x.TaskId
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetAttemptId() string {
+	if x != nil {
+		return x.AttemptId
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetWorkerId() string {
+	if x != nil {
+		return x.WorkerId
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetSummary() string {
+	if x != nil {
+		return x.Summary
+	}
+	return ""
+}
+
+func (x *ActivityEvent) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
+// ListClientActivityRequest queries activity for jobs owned by the authenticated client.
+type ListClientActivityRequest struct {
+	state          protoimpl.MessageState `protogen:"open.v1"`
+	Search         string                 `protobuf:"bytes,1,opt,name=search,proto3" json:"search,omitempty"`
+	SeverityFilter ActivitySeverity       `protobuf:"varint,2,opt,name=severity_filter,json=severityFilter,proto3,enum=nexus.v1.ActivitySeverity" json:"severity_filter,omitempty"`
+	EventType      string                 `protobuf:"bytes,3,opt,name=event_type,json=eventType,proto3" json:"event_type,omitempty"`
+	Since          *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=since,proto3" json:"since,omitempty"`
+	PageSize       int32                  `protobuf:"varint,5,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	Offset         int32                  `protobuf:"varint,6,opt,name=offset,proto3" json:"offset,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ListClientActivityRequest) Reset() {
+	*x = ListClientActivityRequest{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListClientActivityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListClientActivityRequest) ProtoMessage() {}
+
+func (x *ListClientActivityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListClientActivityRequest.ProtoReflect.Descriptor instead.
+func (*ListClientActivityRequest) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *ListClientActivityRequest) GetSearch() string {
+	if x != nil {
+		return x.Search
+	}
+	return ""
+}
+
+func (x *ListClientActivityRequest) GetSeverityFilter() ActivitySeverity {
+	if x != nil {
+		return x.SeverityFilter
+	}
+	return ActivitySeverity_ACTIVITY_SEVERITY_UNSPECIFIED
+}
+
+func (x *ListClientActivityRequest) GetEventType() string {
+	if x != nil {
+		return x.EventType
+	}
+	return ""
+}
+
+func (x *ListClientActivityRequest) GetSince() *timestamppb.Timestamp {
+	if x != nil {
+		return x.Since
+	}
+	return nil
+}
+
+func (x *ListClientActivityRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListClientActivityRequest) GetOffset() int32 {
+	if x != nil {
+		return x.Offset
+	}
+	return 0
+}
+
+// ListClientActivityResponse returns a bounded page of client-scoped activity events.
+type ListClientActivityResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Events        []*ActivityEvent       `protobuf:"bytes,1,rep,name=events,proto3" json:"events,omitempty"`
+	TotalCount    int32                  `protobuf:"varint,2,opt,name=total_count,json=totalCount,proto3" json:"total_count,omitempty"`
+	NextOffset    int32                  `protobuf:"varint,3,opt,name=next_offset,json=nextOffset,proto3" json:"next_offset,omitempty"`
+	HasMore       bool                   `protobuf:"varint,4,opt,name=has_more,json=hasMore,proto3" json:"has_more,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListClientActivityResponse) Reset() {
+	*x = ListClientActivityResponse{}
+	mi := &file_nexus_v1_job_service_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListClientActivityResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListClientActivityResponse) ProtoMessage() {}
+
+func (x *ListClientActivityResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_nexus_v1_job_service_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListClientActivityResponse.ProtoReflect.Descriptor instead.
+func (*ListClientActivityResponse) Descriptor() ([]byte, []int) {
+	return file_nexus_v1_job_service_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *ListClientActivityResponse) GetEvents() []*ActivityEvent {
+	if x != nil {
+		return x.Events
+	}
+	return nil
+}
+
+func (x *ListClientActivityResponse) GetTotalCount() int32 {
+	if x != nil {
+		return x.TotalCount
+	}
+	return 0
+}
+
+func (x *ListClientActivityResponse) GetNextOffset() int32 {
+	if x != nil {
+		return x.NextOffset
+	}
+	return 0
+}
+
+func (x *ListClientActivityResponse) GetHasMore() bool {
+	if x != nil {
+		return x.HasMore
+	}
+	return false
 }
 
 var File_nexus_v1_job_service_proto protoreflect.FileDescriptor
@@ -669,7 +1571,7 @@ const file_nexus_v1_job_service_proto_rawDesc = "" +
 	"\fsummary_only\x18\x02 \x01(\bR\vsummaryOnly\x12\x1f\n" +
 	"\vtask_offset\x18\x03 \x01(\x05R\n" +
 	"taskOffset\x12\x1b\n" +
-	"\tmax_tasks\x18\x04 \x01(\x05R\bmaxTasks\"\xdf\x04\n" +
+	"\tmax_tasks\x18\x04 \x01(\x05R\bmaxTasks\"\xe6\x05\n" +
 	"\x0eGetJobResponse\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x1d\n" +
 	"\n" +
@@ -687,8 +1589,33 @@ const file_nexus_v1_job_service_proto_rawDesc = "" +
 	"\afailure\x18\v \x01(\v2\x14.nexus.v1.JobFailureH\x00R\afailure\x12*\n" +
 	"\x05tasks\x18\f \x03(\v2\x14.nexus.v1.TaskStatusR\x05tasks\x12'\n" +
 	"\x0ftasks_truncated\x18\r \x01(\bR\x0etasksTruncated\x12(\n" +
-	"\x10next_task_offset\x18\x0e \x01(\x05R\x0enextTaskOffsetB\t\n" +
-	"\aoutcome\"\xdb\x02\n" +
+	"\x10next_task_offset\x18\x0e \x01(\x05R\x0enextTaskOffset\x12K\n" +
+	"\x13count_primes_params\x18\x0f \x01(\v2\x1b.nexus.v1.CountPrimesParamsR\x11countPrimesParams\x12\x1d\n" +
+	"\n" +
+	"chunk_size\x18\x10 \x01(\x03R\tchunkSize\x12\x19\n" +
+	"\bowner_id\x18\x11 \x01(\tR\aownerIdB\t\n" +
+	"\aoutcome\"\xd9\x05\n" +
+	"\x0eAttemptSummary\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\x01 \x01(\tR\tattemptId\x12%\n" +
+	"\x0eattempt_number\x18\x02 \x01(\x05R\rattemptNumber\x12\x1b\n" +
+	"\tworker_id\x18\x03 \x01(\tR\bworkerId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x04 \x01(\tR\tsessionId\x12\x17\n" +
+	"\aslot_id\x18\x05 \x01(\tR\x06slotId\x12,\n" +
+	"\x05state\x18\x06 \x01(\x0e2\x16.nexus.v1.AttemptStateR\x05state\x129\n" +
+	"\n" +
+	"created_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12=\n" +
+	"\fcompleted_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12D\n" +
+	"\x10lease_expires_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\x0eleaseExpiresAt\x12?\n" +
+	"\rhard_deadline\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\fhardDeadline\x12,\n" +
+	"\x06result\x18\f \x01(\v2\x14.nexus.v1.TaskResultR\x06result\x12/\n" +
+	"\afailure\x18\r \x01(\v2\x15.nexus.v1.TaskFailureR\afailure\x12@\n" +
+	"\x10reported_failure\x18\x0e \x01(\v2\x15.nexus.v1.TaskFailureR\x0freportedFailure\x12!\n" +
+	"\fprincipal_id\x18\x0f \x01(\tR\vprincipalId\"\xa5\x05\n" +
 	"\n" +
 	"TaskStatus\x12\x17\n" +
 	"\atask_id\x18\x01 \x01(\tR\x06taskId\x12)\n" +
@@ -699,19 +1626,100 @@ const file_nexus_v1_job_service_proto_rawDesc = "" +
 	"\n" +
 	"session_id\x18\x06 \x01(\tR\tsessionId\x12@\n" +
 	"\x0eretry_ready_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\fretryReadyAt\x128\n" +
-	"\flast_failure\x18\b \x01(\v2\x15.nexus.v1.TaskFailureR\vlastFailure\"A\n" +
+	"\flast_failure\x18\b \x01(\v2\x15.nexus.v1.TaskFailureR\vlastFailure\x12K\n" +
+	"\x13count_primes_params\x18\t \x01(\v2\x1b.nexus.v1.CountPrimesParamsR\x11countPrimesParams\x12K\n" +
+	"\x13count_primes_result\x18\n" +
+	" \x01(\v2\x1b.nexus.v1.CountPrimesResultR\x11countPrimesResult\x129\n" +
+	"\n" +
+	"created_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12=\n" +
+	"\fcompleted_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x124\n" +
+	"\battempts\x18\r \x03(\v2\x18.nexus.v1.AttemptSummaryR\battempts\"A\n" +
 	"\x10CancelJobRequest\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x16\n" +
 	"\x06reason\x18\x02 \x01(\tR\x06reason\"\x93\x01\n" +
 	"\x11CancelJobResponse\x12\x15\n" +
 	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12(\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x12.nexus.v1.JobStateR\x05state\x12=\n" +
-	"\fcancelled_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\vcancelledAt2\xd5\x01\n" +
+	"\fcancelled_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\vcancelledAt\"\x95\x01\n" +
+	"\x0fListJobsRequest\x12\x16\n" +
+	"\x06search\x18\x01 \x01(\tR\x06search\x125\n" +
+	"\fstate_filter\x18\x02 \x01(\x0e2\x12.nexus.v1.JobStateR\vstateFilter\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x16\n" +
+	"\x06offset\x18\x04 \x01(\x05R\x06offset\"\xc8\x04\n" +
+	"\n" +
+	"JobSummary\x12\x15\n" +
+	"\x06job_id\x18\x01 \x01(\tR\x05jobId\x12\x1d\n" +
+	"\n" +
+	"request_id\x18\x02 \x01(\tR\trequestId\x12\x1a\n" +
+	"\bworkload\x18\x03 \x01(\tR\bworkload\x12(\n" +
+	"\x05state\x18\x04 \x01(\x0e2\x12.nexus.v1.JobStateR\x05state\x121\n" +
+	"\bprogress\x18\x05 \x01(\v2\x15.nexus.v1.JobProgressR\bprogress\x129\n" +
+	"\n" +
+	"created_at\x18\x06 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"updated_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x12=\n" +
+	"\fcompleted_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\vcompletedAt\x12\x1d\n" +
+	"\n" +
+	"chunk_size\x18\t \x01(\x03R\tchunkSize\x12K\n" +
+	"\x13count_primes_params\x18\n" +
+	" \x01(\v2\x1b.nexus.v1.CountPrimesParamsR\x11countPrimesParams\x12-\n" +
+	"\x06result\x18\v \x01(\v2\x13.nexus.v1.JobResultH\x00R\x06result\x120\n" +
+	"\afailure\x18\f \x01(\v2\x14.nexus.v1.JobFailureH\x00R\afailureB\t\n" +
+	"\aoutcome\"\xae\x01\n" +
+	"\x0eJobStateCounts\x12\x14\n" +
+	"\x05total\x18\x01 \x01(\x05R\x05total\x12\x18\n" +
+	"\apending\x18\x02 \x01(\x05R\apending\x12\x18\n" +
+	"\arunning\x18\x03 \x01(\x05R\arunning\x12\x1c\n" +
+	"\tcompleted\x18\x04 \x01(\x05R\tcompleted\x12\x16\n" +
+	"\x06failed\x18\x05 \x01(\x05R\x06failed\x12\x1c\n" +
+	"\tcancelled\x18\x06 \x01(\x05R\tcancelled\"\xd6\x01\n" +
+	"\x10ListJobsResponse\x12(\n" +
+	"\x04jobs\x18\x01 \x03(\v2\x14.nexus.v1.JobSummaryR\x04jobs\x12\x1f\n" +
+	"\vtotal_count\x18\x02 \x01(\x05R\n" +
+	"totalCount\x12\x1f\n" +
+	"\vnext_offset\x18\x03 \x01(\x05R\n" +
+	"nextOffset\x12\x19\n" +
+	"\bhas_more\x18\x04 \x01(\bR\ahasMore\x12;\n" +
+	"\fstate_counts\x18\x05 \x01(\v2\x18.nexus.v1.JobStateCountsR\vstateCounts\"\xaa\x03\n" +
+	"\rActivityEvent\x12\x19\n" +
+	"\bevent_id\x18\x01 \x01(\tR\aeventId\x12\x1d\n" +
+	"\n" +
+	"event_type\x18\x02 \x01(\tR\teventType\x126\n" +
+	"\bseverity\x18\x03 \x01(\x0e2\x1a.nexus.v1.ActivitySeverityR\bseverity\x120\n" +
+	"\x06source\x18\x04 \x01(\x0e2\x18.nexus.v1.ActivitySourceR\x06source\x128\n" +
+	"\ttimestamp\x18\x05 \x01(\v2\x1a.google.protobuf.TimestampR\ttimestamp\x12\x15\n" +
+	"\x06job_id\x18\x06 \x01(\tR\x05jobId\x12\x17\n" +
+	"\atask_id\x18\a \x01(\tR\x06taskId\x12\x1d\n" +
+	"\n" +
+	"attempt_id\x18\b \x01(\tR\tattemptId\x12\x1b\n" +
+	"\tworker_id\x18\t \x01(\tR\bworkerId\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\n" +
+	" \x01(\tR\tsessionId\x12\x18\n" +
+	"\asummary\x18\v \x01(\tR\asummary\x12\x16\n" +
+	"\x06detail\x18\f \x01(\tR\x06detail\"\xfe\x01\n" +
+	"\x19ListClientActivityRequest\x12\x16\n" +
+	"\x06search\x18\x01 \x01(\tR\x06search\x12C\n" +
+	"\x0fseverity_filter\x18\x02 \x01(\x0e2\x1a.nexus.v1.ActivitySeverityR\x0eseverityFilter\x12\x1d\n" +
+	"\n" +
+	"event_type\x18\x03 \x01(\tR\teventType\x120\n" +
+	"\x05since\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\x05since\x12\x1b\n" +
+	"\tpage_size\x18\x05 \x01(\x05R\bpageSize\x12\x16\n" +
+	"\x06offset\x18\x06 \x01(\x05R\x06offset\"\xaa\x01\n" +
+	"\x1aListClientActivityResponse\x12/\n" +
+	"\x06events\x18\x01 \x03(\v2\x17.nexus.v1.ActivityEventR\x06events\x12\x1f\n" +
+	"\vtotal_count\x18\x02 \x01(\x05R\n" +
+	"totalCount\x12\x1f\n" +
+	"\vnext_offset\x18\x03 \x01(\x05R\n" +
+	"nextOffset\x12\x19\n" +
+	"\bhas_more\x18\x04 \x01(\bR\ahasMore2\xf9\x02\n" +
 	"\n" +
 	"JobService\x12D\n" +
 	"\tSubmitJob\x12\x1a.nexus.v1.SubmitJobRequest\x1a\x1b.nexus.v1.SubmitJobResponse\x12;\n" +
 	"\x06GetJob\x12\x17.nexus.v1.GetJobRequest\x1a\x18.nexus.v1.GetJobResponse\x12D\n" +
-	"\tCancelJob\x12\x1a.nexus.v1.CancelJobRequest\x1a\x1b.nexus.v1.CancelJobResponseB6Z4github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1b\x06proto3"
+	"\tCancelJob\x12\x1a.nexus.v1.CancelJobRequest\x1a\x1b.nexus.v1.CancelJobResponse\x12A\n" +
+	"\bListJobs\x12\x19.nexus.v1.ListJobsRequest\x1a\x1a.nexus.v1.ListJobsResponse\x12_\n" +
+	"\x12ListClientActivity\x12#.nexus.v1.ListClientActivityRequest\x1a$.nexus.v1.ListClientActivityResponseB6Z4github.com/ByteCraft0/NexusGrid/api/nexus/v1;nexusv1b\x06proto3"
 
 var (
 	file_nexus_v1_job_service_proto_rawDescOnce sync.Once
@@ -725,52 +1733,101 @@ func file_nexus_v1_job_service_proto_rawDescGZIP() []byte {
 	return file_nexus_v1_job_service_proto_rawDescData
 }
 
-var file_nexus_v1_job_service_proto_msgTypes = make([]protoimpl.MessageInfo, 7)
+var file_nexus_v1_job_service_proto_msgTypes = make([]protoimpl.MessageInfo, 15)
 var file_nexus_v1_job_service_proto_goTypes = []any{
-	(*SubmitJobRequest)(nil),      // 0: nexus.v1.SubmitJobRequest
-	(*SubmitJobResponse)(nil),     // 1: nexus.v1.SubmitJobResponse
-	(*GetJobRequest)(nil),         // 2: nexus.v1.GetJobRequest
-	(*GetJobResponse)(nil),        // 3: nexus.v1.GetJobResponse
-	(*TaskStatus)(nil),            // 4: nexus.v1.TaskStatus
-	(*CancelJobRequest)(nil),      // 5: nexus.v1.CancelJobRequest
-	(*CancelJobResponse)(nil),     // 6: nexus.v1.CancelJobResponse
-	(*CountPrimesParams)(nil),     // 7: nexus.v1.CountPrimesParams
-	(JobState)(0),                 // 8: nexus.v1.JobState
-	(*timestamppb.Timestamp)(nil), // 9: google.protobuf.Timestamp
-	(*JobProgress)(nil),           // 10: nexus.v1.JobProgress
-	(*JobResult)(nil),             // 11: nexus.v1.JobResult
-	(*JobFailure)(nil),            // 12: nexus.v1.JobFailure
-	(TaskState)(0),                // 13: nexus.v1.TaskState
-	(*TaskFailure)(nil),           // 14: nexus.v1.TaskFailure
+	(*SubmitJobRequest)(nil),           // 0: nexus.v1.SubmitJobRequest
+	(*SubmitJobResponse)(nil),          // 1: nexus.v1.SubmitJobResponse
+	(*GetJobRequest)(nil),              // 2: nexus.v1.GetJobRequest
+	(*GetJobResponse)(nil),             // 3: nexus.v1.GetJobResponse
+	(*AttemptSummary)(nil),             // 4: nexus.v1.AttemptSummary
+	(*TaskStatus)(nil),                 // 5: nexus.v1.TaskStatus
+	(*CancelJobRequest)(nil),           // 6: nexus.v1.CancelJobRequest
+	(*CancelJobResponse)(nil),          // 7: nexus.v1.CancelJobResponse
+	(*ListJobsRequest)(nil),            // 8: nexus.v1.ListJobsRequest
+	(*JobSummary)(nil),                 // 9: nexus.v1.JobSummary
+	(*JobStateCounts)(nil),             // 10: nexus.v1.JobStateCounts
+	(*ListJobsResponse)(nil),           // 11: nexus.v1.ListJobsResponse
+	(*ActivityEvent)(nil),              // 12: nexus.v1.ActivityEvent
+	(*ListClientActivityRequest)(nil),  // 13: nexus.v1.ListClientActivityRequest
+	(*ListClientActivityResponse)(nil), // 14: nexus.v1.ListClientActivityResponse
+	(*CountPrimesParams)(nil),          // 15: nexus.v1.CountPrimesParams
+	(JobState)(0),                      // 16: nexus.v1.JobState
+	(*timestamppb.Timestamp)(nil),      // 17: google.protobuf.Timestamp
+	(*JobProgress)(nil),                // 18: nexus.v1.JobProgress
+	(*JobResult)(nil),                  // 19: nexus.v1.JobResult
+	(*JobFailure)(nil),                 // 20: nexus.v1.JobFailure
+	(AttemptState)(0),                  // 21: nexus.v1.AttemptState
+	(*TaskResult)(nil),                 // 22: nexus.v1.TaskResult
+	(*TaskFailure)(nil),                // 23: nexus.v1.TaskFailure
+	(TaskState)(0),                     // 24: nexus.v1.TaskState
+	(*CountPrimesResult)(nil),          // 25: nexus.v1.CountPrimesResult
+	(ActivitySeverity)(0),              // 26: nexus.v1.ActivitySeverity
+	(ActivitySource)(0),                // 27: nexus.v1.ActivitySource
 }
 var file_nexus_v1_job_service_proto_depIdxs = []int32{
-	7,  // 0: nexus.v1.SubmitJobRequest.count_primes:type_name -> nexus.v1.CountPrimesParams
-	8,  // 1: nexus.v1.SubmitJobResponse.state:type_name -> nexus.v1.JobState
-	9,  // 2: nexus.v1.SubmitJobResponse.created_at:type_name -> google.protobuf.Timestamp
-	8,  // 3: nexus.v1.GetJobResponse.state:type_name -> nexus.v1.JobState
-	10, // 4: nexus.v1.GetJobResponse.progress:type_name -> nexus.v1.JobProgress
-	9,  // 5: nexus.v1.GetJobResponse.created_at:type_name -> google.protobuf.Timestamp
-	9,  // 6: nexus.v1.GetJobResponse.updated_at:type_name -> google.protobuf.Timestamp
-	9,  // 7: nexus.v1.GetJobResponse.completed_at:type_name -> google.protobuf.Timestamp
-	11, // 8: nexus.v1.GetJobResponse.result:type_name -> nexus.v1.JobResult
-	12, // 9: nexus.v1.GetJobResponse.failure:type_name -> nexus.v1.JobFailure
-	4,  // 10: nexus.v1.GetJobResponse.tasks:type_name -> nexus.v1.TaskStatus
-	13, // 11: nexus.v1.TaskStatus.state:type_name -> nexus.v1.TaskState
-	9,  // 12: nexus.v1.TaskStatus.retry_ready_at:type_name -> google.protobuf.Timestamp
-	14, // 13: nexus.v1.TaskStatus.last_failure:type_name -> nexus.v1.TaskFailure
-	8,  // 14: nexus.v1.CancelJobResponse.state:type_name -> nexus.v1.JobState
-	9,  // 15: nexus.v1.CancelJobResponse.cancelled_at:type_name -> google.protobuf.Timestamp
-	0,  // 16: nexus.v1.JobService.SubmitJob:input_type -> nexus.v1.SubmitJobRequest
-	2,  // 17: nexus.v1.JobService.GetJob:input_type -> nexus.v1.GetJobRequest
-	5,  // 18: nexus.v1.JobService.CancelJob:input_type -> nexus.v1.CancelJobRequest
-	1,  // 19: nexus.v1.JobService.SubmitJob:output_type -> nexus.v1.SubmitJobResponse
-	3,  // 20: nexus.v1.JobService.GetJob:output_type -> nexus.v1.GetJobResponse
-	6,  // 21: nexus.v1.JobService.CancelJob:output_type -> nexus.v1.CancelJobResponse
-	19, // [19:22] is the sub-list for method output_type
-	16, // [16:19] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	15, // 0: nexus.v1.SubmitJobRequest.count_primes:type_name -> nexus.v1.CountPrimesParams
+	16, // 1: nexus.v1.SubmitJobResponse.state:type_name -> nexus.v1.JobState
+	17, // 2: nexus.v1.SubmitJobResponse.created_at:type_name -> google.protobuf.Timestamp
+	16, // 3: nexus.v1.GetJobResponse.state:type_name -> nexus.v1.JobState
+	18, // 4: nexus.v1.GetJobResponse.progress:type_name -> nexus.v1.JobProgress
+	17, // 5: nexus.v1.GetJobResponse.created_at:type_name -> google.protobuf.Timestamp
+	17, // 6: nexus.v1.GetJobResponse.updated_at:type_name -> google.protobuf.Timestamp
+	17, // 7: nexus.v1.GetJobResponse.completed_at:type_name -> google.protobuf.Timestamp
+	19, // 8: nexus.v1.GetJobResponse.result:type_name -> nexus.v1.JobResult
+	20, // 9: nexus.v1.GetJobResponse.failure:type_name -> nexus.v1.JobFailure
+	5,  // 10: nexus.v1.GetJobResponse.tasks:type_name -> nexus.v1.TaskStatus
+	15, // 11: nexus.v1.GetJobResponse.count_primes_params:type_name -> nexus.v1.CountPrimesParams
+	21, // 12: nexus.v1.AttemptSummary.state:type_name -> nexus.v1.AttemptState
+	17, // 13: nexus.v1.AttemptSummary.created_at:type_name -> google.protobuf.Timestamp
+	17, // 14: nexus.v1.AttemptSummary.updated_at:type_name -> google.protobuf.Timestamp
+	17, // 15: nexus.v1.AttemptSummary.completed_at:type_name -> google.protobuf.Timestamp
+	17, // 16: nexus.v1.AttemptSummary.lease_expires_at:type_name -> google.protobuf.Timestamp
+	17, // 17: nexus.v1.AttemptSummary.hard_deadline:type_name -> google.protobuf.Timestamp
+	22, // 18: nexus.v1.AttemptSummary.result:type_name -> nexus.v1.TaskResult
+	23, // 19: nexus.v1.AttemptSummary.failure:type_name -> nexus.v1.TaskFailure
+	23, // 20: nexus.v1.AttemptSummary.reported_failure:type_name -> nexus.v1.TaskFailure
+	24, // 21: nexus.v1.TaskStatus.state:type_name -> nexus.v1.TaskState
+	17, // 22: nexus.v1.TaskStatus.retry_ready_at:type_name -> google.protobuf.Timestamp
+	23, // 23: nexus.v1.TaskStatus.last_failure:type_name -> nexus.v1.TaskFailure
+	15, // 24: nexus.v1.TaskStatus.count_primes_params:type_name -> nexus.v1.CountPrimesParams
+	25, // 25: nexus.v1.TaskStatus.count_primes_result:type_name -> nexus.v1.CountPrimesResult
+	17, // 26: nexus.v1.TaskStatus.created_at:type_name -> google.protobuf.Timestamp
+	17, // 27: nexus.v1.TaskStatus.completed_at:type_name -> google.protobuf.Timestamp
+	4,  // 28: nexus.v1.TaskStatus.attempts:type_name -> nexus.v1.AttemptSummary
+	16, // 29: nexus.v1.CancelJobResponse.state:type_name -> nexus.v1.JobState
+	17, // 30: nexus.v1.CancelJobResponse.cancelled_at:type_name -> google.protobuf.Timestamp
+	16, // 31: nexus.v1.ListJobsRequest.state_filter:type_name -> nexus.v1.JobState
+	16, // 32: nexus.v1.JobSummary.state:type_name -> nexus.v1.JobState
+	18, // 33: nexus.v1.JobSummary.progress:type_name -> nexus.v1.JobProgress
+	17, // 34: nexus.v1.JobSummary.created_at:type_name -> google.protobuf.Timestamp
+	17, // 35: nexus.v1.JobSummary.updated_at:type_name -> google.protobuf.Timestamp
+	17, // 36: nexus.v1.JobSummary.completed_at:type_name -> google.protobuf.Timestamp
+	15, // 37: nexus.v1.JobSummary.count_primes_params:type_name -> nexus.v1.CountPrimesParams
+	19, // 38: nexus.v1.JobSummary.result:type_name -> nexus.v1.JobResult
+	20, // 39: nexus.v1.JobSummary.failure:type_name -> nexus.v1.JobFailure
+	9,  // 40: nexus.v1.ListJobsResponse.jobs:type_name -> nexus.v1.JobSummary
+	10, // 41: nexus.v1.ListJobsResponse.state_counts:type_name -> nexus.v1.JobStateCounts
+	26, // 42: nexus.v1.ActivityEvent.severity:type_name -> nexus.v1.ActivitySeverity
+	27, // 43: nexus.v1.ActivityEvent.source:type_name -> nexus.v1.ActivitySource
+	17, // 44: nexus.v1.ActivityEvent.timestamp:type_name -> google.protobuf.Timestamp
+	26, // 45: nexus.v1.ListClientActivityRequest.severity_filter:type_name -> nexus.v1.ActivitySeverity
+	17, // 46: nexus.v1.ListClientActivityRequest.since:type_name -> google.protobuf.Timestamp
+	12, // 47: nexus.v1.ListClientActivityResponse.events:type_name -> nexus.v1.ActivityEvent
+	0,  // 48: nexus.v1.JobService.SubmitJob:input_type -> nexus.v1.SubmitJobRequest
+	2,  // 49: nexus.v1.JobService.GetJob:input_type -> nexus.v1.GetJobRequest
+	6,  // 50: nexus.v1.JobService.CancelJob:input_type -> nexus.v1.CancelJobRequest
+	8,  // 51: nexus.v1.JobService.ListJobs:input_type -> nexus.v1.ListJobsRequest
+	13, // 52: nexus.v1.JobService.ListClientActivity:input_type -> nexus.v1.ListClientActivityRequest
+	1,  // 53: nexus.v1.JobService.SubmitJob:output_type -> nexus.v1.SubmitJobResponse
+	3,  // 54: nexus.v1.JobService.GetJob:output_type -> nexus.v1.GetJobResponse
+	7,  // 55: nexus.v1.JobService.CancelJob:output_type -> nexus.v1.CancelJobResponse
+	11, // 56: nexus.v1.JobService.ListJobs:output_type -> nexus.v1.ListJobsResponse
+	14, // 57: nexus.v1.JobService.ListClientActivity:output_type -> nexus.v1.ListClientActivityResponse
+	53, // [53:58] is the sub-list for method output_type
+	48, // [48:53] is the sub-list for method input_type
+	48, // [48:48] is the sub-list for extension type_name
+	48, // [48:48] is the sub-list for extension extendee
+	0,  // [0:48] is the sub-list for field type_name
 }
 
 func init() { file_nexus_v1_job_service_proto_init() }
@@ -786,13 +1843,17 @@ func file_nexus_v1_job_service_proto_init() {
 		(*GetJobResponse_Result)(nil),
 		(*GetJobResponse_Failure)(nil),
 	}
+	file_nexus_v1_job_service_proto_msgTypes[9].OneofWrappers = []any{
+		(*JobSummary_Result)(nil),
+		(*JobSummary_Failure)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_nexus_v1_job_service_proto_rawDesc), len(file_nexus_v1_job_service_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   7,
+			NumMessages:   15,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

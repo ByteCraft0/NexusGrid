@@ -77,3 +77,12 @@ Phase 05 introduces `internal/security` and central gRPC authorization (`interna
 - **Store Ownership Boundaries**: `MemoryStore` and `PostgresStore` (migration `0003_security_ownership.up.sql`) enforce per-client job ownership (`owner_id`), `(owner_id, request_id)` idempotency scoping, and per-worker session/attempt binding (`ErrUnauthorized` -> `PermissionDenied`).
 
 See [Security Architecture](security.md) for details.
+
+
+## Phase 06 Extensions
+
+Phase 06 adds:
+- `ManagementService` and `JobService` management/activity RPCs in `internal/controller/management.go` and `internal/store/` (`MemoryStore` and `PostgresStore` parity).
+- A loopback-only HTTP-to-gRPC gateway (`cmd/gateway`, `internal/gateway`) with one-time bootstrap authentication, `HttpOnly` sessions, CSRF protection, and strict `Host`/`Origin`/CSP enforcement.
+- A React + TypeScript operational dashboard and public landing page (`web/`).
+- Enhanced `nexus` CLI management commands (`list`, `status`, `workers`, `cluster`, `events`, `--json`) and an installable Python SDK (`sdk/python/`).

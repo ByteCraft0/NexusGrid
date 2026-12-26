@@ -37,6 +37,16 @@ func runNexus(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			return runGetCommand(ctx, args[1:], stdout, stderr)
 		case "cancel":
 			return runCancelCommand(ctx, args[1:], stdout, stderr)
+		case "list", "jobs":
+			return runListJobsCommand(ctx, args[1:], stdout, stderr)
+		case "status":
+			return runStatusCommand(ctx, args[1:], stdout, stderr)
+		case "workers":
+			return runWorkersCommand(ctx, args[1:], stdout, stderr)
+		case "cluster":
+			return runClusterCommand(ctx, args[1:], stdout, stderr)
+		case "events":
+			return runEventsCommand(ctx, args[1:], stdout, stderr)
 		case "cert":
 			return runCertCommand(args[1:], stdout, stderr)
 		}
@@ -49,9 +59,14 @@ func runNexus(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stdout, "  nexus --help")
 		fmt.Fprintln(stdout, "  nexus run-local --workload <id> --start <int64> --end <int64> --chunk-size <int64>")
 		fmt.Fprintln(stdout, "  nexus submit --controller <addr> --workload <id> --start <int64> --end <int64> --chunk-size <int64> [--wait]")
-		fmt.Fprintln(stdout, "  nexus get --controller <addr> --job-id <id> [--wait]")
+		fmt.Fprintln(stdout, "  nexus get --controller <addr> --job-id <id> [--wait] [--json] [--show-attempts]")
+		fmt.Fprintln(stdout, "  nexus list --controller <addr> [--state <state>] [--search <q>] [--page-size 20] [--offset 0] [--json]")
 		fmt.Fprintln(stdout, "  nexus cancel --controller <addr> --job-id <id> [--reason <text>]")
-		fmt.Fprintln(stdout, "  nexus cert <init-ca|issue-controller|issue-worker|issue-client|inspect> ...")
+		fmt.Fprintln(stdout, "  nexus status --controller <addr> [--json]")
+		fmt.Fprintln(stdout, "  nexus workers --controller <addr> [--worker-id <id>] [--activity <state>] [--json]")
+		fmt.Fprintln(stdout, "  nexus cluster --controller <addr> [--json]")
+		fmt.Fprintln(stdout, "  nexus events --controller <addr> [--cluster] [--severity <sev>] [--json]")
+		fmt.Fprintln(stdout, "  nexus cert <init-ca|issue-controller|issue-worker|issue-client|issue-observer|inspect> ...")
 		return 0
 	}
 
@@ -251,12 +266,16 @@ func runGetCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 		jobID          string
 		waitFlag       bool
 		waitTimeout    time.Duration
+		jsonFlag       bool
+		showAttempts   bool
 		tlsCfg         security.TLSConfig
 	)
 	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Controller gRPC address")
 	fs.StringVar(&jobID, "job-id", "", "Job ID to inspect")
 	fs.BoolVar(&waitFlag, "wait", false, "Wait for job completion up to --wait-timeout")
 	fs.DurationVar(&waitTimeout, "wait-timeout", 60*time.Second, "Maximum duration to wait when --wait is set")
+	fs.BoolVar(&jsonFlag, "json", false, "Emit JSON output")
+	fs.BoolVar(&showAttempts, "show-attempts", false, "Include per-task attempt history in output")
 	registerTLSFlags(fs, &tlsCfg)
 
 	if err := fs.Parse(args); err != nil {
@@ -292,7 +311,22 @@ func runGetCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 		fmt.Fprintf(stderr, "get: RPC failed: %v\n", err)
 		return 1
 	}
+	if jsonFlag {
+		if err := printProtoJSON(stdout, resp); err != nil {
+			fmt.Fprintf(stderr, "get: failed to encode JSON: %v\n", err)
+			return 1
+		}
+		return 0
+	}
 	printGetJobResponse(stdout, resp)
+	if showAttempts {
+		for _, t := range resp.GetTasks() {
+			for _, a := range t.GetAttempts() {
+				fmt.Fprintf(stdout, "    Attempt %s (#%d): worker=%s state=%s\n",
+					a.GetAttemptId(), a.GetAttemptNumber(), a.GetWorkerId(), a.GetState())
+			}
+		}
+	}
 	return 0
 }
 

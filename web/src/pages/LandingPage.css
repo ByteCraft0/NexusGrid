@@ -1,0 +1,229 @@
+.landing-root {
+  min-height: 100vh;
+  max-width: 100%;
+  overflow-x: hidden;
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+}
+
+.landing-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  height: 64px;
+  border-bottom: 1px solid var(--border-primary);
+  background-color: var(--bg-surface);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 24px;
+  transition: height 180ms var(--ease-out);
+}
+
+.landing-nav.scrolled {
+  height: 54px;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.22);
+}
+
+.landing-nav-link {
+  position: relative;
+  font-size: 13px;
+  color: var(--text-muted);
+  padding: 6px 8px;
+  transition: color 140ms ease-out;
+}
+
+.landing-nav-link:hover,
+.landing-nav-link:focus-visible {
+  color: var(--text-primary);
+}
+
+.landing-nav-link::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 2px;
+  height: 1.5px;
+  background-color: var(--accent-primary);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 180ms var(--ease-out);
+}
+
+.landing-nav-link:hover::after,
+.landing-nav-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
+[data-reduced-motion="true"] .landing-nav-link::after,
+[data-reduced-motion="true"] .landing-nav {
+  transition: none;
+}
+
+.landing-container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.landing-hero {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 32px;
+  align-items: center;
+  padding: 64px 0 56px;
+}
+
+.landing-section {
+  padding: 64px 0;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.landing-section-tinted {
+  background-color: var(--bg-surface);
+}
+
+.arch-grid {
+  display: grid;
+  grid-template-columns: 1fr 1.25fr;
+  gap: 24px;
+  align-items: stretch;
+}
+
+.cap-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 16px;
+}
+
+.demo-grid {
+  display: grid;
+  grid-template-columns: 280px 1fr;
+  gap: 20px;
+}
+
+.demo-tasks-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.recovery-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+}
+
+.section-boundary {
+  position: relative;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-top: 1px solid var(--border-subtle);
+  border-bottom: 1px solid var(--border-subtle);
+  background-color: var(--bg-canvas);
+  overflow: hidden;
+}
+
+.section-seamless-blend {
+  height: 64px;
+  width: 100%;
+  background: linear-gradient(to bottom, var(--bg-canvas) 0%, var(--bg-surface) 100%);
+  pointer-events: none;
+}
+
+.section-seamless-blend-reverse {
+  height: 64px;
+  width: 100%;
+  background: linear-gradient(to bottom, var(--bg-surface) 0%, var(--bg-canvas) 100%);
+  pointer-events: none;
+}
+
+.takeover-stage {
+  width: 100%;
+  overflow: hidden;
+  will-change: clip-path, transform;
+}
+
+.carousel-depth-stage {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+  perspective: 1000px;
+}
+
+.carousel-depth-card {
+  transition: transform 260ms var(--ease-out), opacity 260ms var(--ease-out), filter 260ms var(--ease-out), border-color 200ms var(--ease-out);
+  cursor: pointer;
+}
+
+.carousel-depth-card:hover,
+.carousel-depth-card:focus-within {
+  filter: none !important;
+}
+
+[data-reduced-motion="true"] .carousel-depth-card {
+  transition: none;
+  transform: none !important;
+  filter: none !important;
+}
+
+.typo-zoom-backdrop {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  overflow: hidden;
+  user-select: none;
+  z-index: 0;
+}
+
+@media (max-width: 1024px) {
+  .landing-hero,
+  .arch-grid,
+  .demo-grid {
+    grid-template-columns: 1fr;
+  }
+  .cap-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .carousel-depth-stage {
+    grid-template-columns: 1fr;
+  }
+}
+
+.landing-hero > *,
+.arch-grid > *,
+.demo-grid > *,
+.cap-grid > *,
+.recovery-strip > * {
+  min-width: 0;
+}
+
+@media (max-width: 640px) {
+  .landing-nav {
+    padding: 0 12px;
+  }
+  .landing-nav-hide-mobile {
+    display: none !important;
+  }
+  .landing-container {
+    padding: 0 14px;
+  }
+  .landing-hero {
+    padding: 32px 0;
+  }
+  .landing-section {
+    padding: 36px 0;
+  }
+  .cap-grid,
+  .demo-tasks-grid,
+  .recovery-strip {
+    grid-template-columns: 1fr;
+  }
+}

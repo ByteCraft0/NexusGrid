@@ -1132,14 +1132,24 @@ func (s *PostgresStore) getJobDetailsPageInternal(jobID domain.JobID, ownerID do
 		}
 		nextOffset = offset + len(tasks)
 
+		seen := make(map[string]struct{})
 		var refIDs []string
 		for _, t := range tasks {
-			ref := t.CurrentAttemptID
-			if ref == "" && len(t.AttemptHistory) > 0 {
-				ref = t.AttemptHistory[len(t.AttemptHistory)-1]
+			for _, attID := range t.AttemptHistory {
+				idStr := string(attID)
+				if idStr != "" {
+					if _, ok := seen[idStr]; !ok {
+						seen[idStr] = struct{}{}
+						refIDs = append(refIDs, idStr)
+					}
+				}
 			}
-			if ref != "" {
-				refIDs = append(refIDs, string(ref))
+			if t.CurrentAttemptID != "" {
+				idStr := string(t.CurrentAttemptID)
+				if _, ok := seen[idStr]; !ok {
+					seen[idStr] = struct{}{}
+					refIDs = append(refIDs, idStr)
+				}
 			}
 		}
 		atts, err = loadAttemptsByIDsTx(ctx, tx, refIDs, job.Workload)

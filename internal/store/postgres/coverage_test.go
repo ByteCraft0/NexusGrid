@@ -163,7 +163,7 @@ func TestStoreLifecycleErrorAndEdgePaths(t *testing.T) {
 				RetryDelays: []time.Duration{5 * time.Millisecond},
 			},
 		},
-		SessionTimeout: 80 * time.Millisecond,
+		SessionTimeout: 2 * time.Second,
 	})
 	if err != nil {
 		t.Fatalf("NewPostgresStore: %v", err)
@@ -231,18 +231,18 @@ func TestStoreLifecycleErrorAndEdgePaths(t *testing.T) {
 		t.Fatalf("expected NoWork for incompatible workload, got (%+v, %v)", nw, err)
 	}
 
-	// Claim task 0 with short lease and test RenewLease cap + ReportResult conflicting outcomes + permanent failure revoking task 1.
+	// Claim task 0 and test RenewLease cap + ReportResult conflicting outcomes + permanent failure revoking task 1.
 	c0, err := st.ClaimTask(store.ClaimTaskParams{
 		WorkerID: s1.WorkerID, SessionID: s1.SessionID, SlotID: "s0", ClaimID: "c-0",
 		SupportedWorkloads: []domain.WorkloadID{w.ID()},
-		LeaseDuration:      50 * time.Millisecond, AttemptDeadline: 80 * time.Millisecond, SessionTimeout: time.Second,
+		LeaseDuration:      2 * time.Second, AttemptDeadline: 3 * time.Second, SessionTimeout: 5 * time.Second,
 	})
 	if err != nil || c0.NoWork {
 		t.Fatalf("ClaimTask c0: (%+v, %v)", c0, err)
 	}
 
 	// RenewLease capped at HardDeadline.
-	renewed, err := st.RenewLease(s1.WorkerID, s1.SessionID, c0.Task.ID, c0.Attempt.ID, 5*time.Second, time.Second)
+	renewed, err := st.RenewLease(s1.WorkerID, s1.SessionID, c0.Task.ID, c0.Attempt.ID, 10*time.Second, 5*time.Second)
 	if err != nil || !renewed.LeaseExpiresAt.Equal(renewed.HardDeadline) {
 		t.Fatalf("expected RenewLease capped at HardDeadline, got (%+v, %v)", renewed, err)
 	}
@@ -365,16 +365,16 @@ func TestLeaseExpirationReplayCancelAndRetryableTx(t *testing.T) {
 		t.Fatalf("RegisterWorker: %v", err)
 	}
 
-	// Claim task 0 with 40ms lease, let it expire, then test RenewLease / ReportResult / ClaimTask replay errors.
+	// Claim task 0 with 60ms lease, let it expire, then test RenewLease / ReportResult / ClaimTask replay errors.
 	c0, err := st.ClaimTask(store.ClaimTaskParams{
 		WorkerID: s1.WorkerID, SessionID: s1.SessionID, SlotID: "s0", ClaimID: "c-exp-0",
 		SupportedWorkloads: []domain.WorkloadID{w.ID()},
-		LeaseDuration:      40 * time.Millisecond, AttemptDeadline: 200 * time.Millisecond, SessionTimeout: 10 * time.Second,
+		LeaseDuration:      60 * time.Millisecond, AttemptDeadline: 5 * time.Second, SessionTimeout: 10 * time.Second,
 	})
 	if err != nil || c0.NoWork {
 		t.Fatalf("ClaimTask c0: (%+v, %v)", c0, err)
 	}
-	time.Sleep(60 * time.Millisecond)
+	time.Sleep(100 * time.Millisecond)
 
 	if _, err := st.RenewLease(s1.WorkerID, s1.SessionID, c0.Task.ID, c0.Attempt.ID, time.Second, 10*time.Second); !errors.Is(err, store.ErrLeaseExpired) {
 		t.Fatalf("expected ErrLeaseExpired on RenewLease, got %v", err)

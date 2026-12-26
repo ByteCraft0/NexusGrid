@@ -51,3 +51,16 @@ NexusGrid provides **at-least-once task execution with idempotent result accepta
 - `JobService` RPCs require `client` role and enforce `owner_id` isolation (non-owned jobs return `NOT_FOUND`; `request_id` deduplication is scoped to `(owner_id, request_id)`).
 - `WorkerService` RPCs require `worker` role and enforce `worker_id == cert ID`, session ownership, and attempt ownership (`PERMISSION_DENIED` on spoofing or cross-worker access).
 - Workers anchor relative lease renewal extensions to `callSentAt` before sending `RenewLease`.
+
+
+## Phase 06 Management & Activity Extensions (`nexus.v1`)
+
+- `JobService` (client role, owner-scoped):
+  - `ListJobs(ListJobsRequest) returns (ListJobsResponse)` — bounded pagination, search, state filter, and per-state counts.
+  - `ListClientActivity(ListClientActivityRequest) returns (ListClientActivityResponse)` — chronological activity derived from owned jobs, tasks, and attempts.
+  - `GetJobResponse` / `TaskStatus` additive fields: `count_primes_params`, `chunk_size`, `owner_id`, `count_primes_result`, and bounded per-task `attempts` (`AttemptSummary`).
+- `ManagementService` (`api/nexus/v1/management_service.proto`):
+  - `GetControllerInfo` (client or observer role) — controller availability, build/protocol version, store backend, schema version, security mode, negotiated TLS version, caller principal, and authorized scopes.
+  - `GetClusterSummary` (observer role) — worker and slot capacity counts plus store/authority metadata.
+  - `ListWorkers` / `GetWorker` (observer role) — registered worker sessions and slot assignments without exposing private client workload payloads.
+  - `ListClusterActivity` (observer role) — cluster-wide operational activity without private job parameters or results.
