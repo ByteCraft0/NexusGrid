@@ -11,6 +11,7 @@ import (
 
 func BenchmarkMemoryStoreRecoveryClaimAndReport(b *testing.B) {
 	b.ReportAllocs()
+	now := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	st := NewMemoryStoreWithLimits(StoreLimits{
 		MaxJobs:           b.N + 10,
 		MaxTotalTasks:     b.N + 10,
@@ -19,6 +20,7 @@ func BenchmarkMemoryStoreRecoveryClaimAndReport(b *testing.B) {
 		MaxAttemptHistory: (b.N + 10) * 3,
 		MaxClaimRecords:   (b.N + 10) * 3,
 	})
+	st.SetClock(func() time.Time { return now })
 	sess, _, err := st.RegisterWorker(RegisterWorkerParams{
 		WorkerID:           "bench-w1",
 		SupportedWorkloads: []domain.WorkloadID{workloads.CountPrimesV1},

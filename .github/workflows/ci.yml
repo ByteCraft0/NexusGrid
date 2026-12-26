@@ -10,6 +10,21 @@ jobs:
   verify:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: nexusgrid_test
+          POSTGRES_PASSWORD: nexusgrid_ci_test_password
+          POSTGRES_DB: nexusgrid_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U nexusgrid_test -d nexusgrid_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -57,7 +72,10 @@ jobs:
       - name: Run go vet
         run: go vet ./...
 
-      - name: Run tests
+      - name: Run tests (with PostgreSQL integration)
+        env:
+          NEXUSGRID_TEST_DATABASE_URL: postgres://nexusgrid_test:nexusgrid_ci_test_password@127.0.0.1:5432/nexusgrid_test?sslmode=disable
+          NEXUSGRID_REQUIRE_POSTGRES_TESTS: "1"
         run: go test -race -count=1 ./...
 
       - name: Build all packages

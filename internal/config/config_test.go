@@ -1,6 +1,7 @@
 package config
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -152,5 +153,49 @@ func TestControllerConfigNetworkingBoundaries(t *testing.T) {
 		if err := cfg.Validate(); err != nil {
 			t.Fatalf("expected loopback ListenAddr %q to be valid, got: %v", addr, err)
 		}
+	}
+}
+
+func TestStoreBackendAndDatabaseConfigValidation(t *testing.T) {
+	cfg := DefaultControllerConfig()
+	cfg.StoreBackend = "invalid"
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected unsupported store backend to be rejected")
+	}
+
+	cfg = DefaultControllerConfig()
+	cfg.StoreBackend = StoreBackendPostgres
+	if err := cfg.Validate(); err == nil {
+		t.Fatal("expected postgres backend without URL to be rejected")
+	}
+
+	secret := "super-secret-pass-9876"
+	for _, badURL := range []string{
+		"://bad-url",
+		"mysql://user:" + secret + "@127.0.0.1:5432/nexusgrid",
+		"postgres://user:" + secret + "@:5432/nexusgrid",
+		"postgres://user:" + secret + "@127.0.0.1:5432/",
+	} {
+		cfg = DefaultControllerConfig()
+		cfg.StoreBackend = StoreBackendPostgres
+		cfg.Database.URL = badURL
+		err := cfg.Validate()
+		if err == nil {
+			t.Fatalf("expected bad URL %q to be rejected", SanitizeDatabaseURL(badURL))
+		}
+		if strings.Contains(err.Error(), secret) {
+			t.Fatalf("validation error leaked secret: %v", err)
+		}
+	}
+
+	cfg = DefaultControllerConfig()
+	cfg.StoreBackend = StoreBackendPostgres
+	cfg.Database.URL = "postgres://nexusgrid_app:" + secret + "@127.0.0.1:5432/nexusgrid?sslmode=disable"
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected valid postgres config, got: %v", err)
+	}
+	sanitized := SanitizeDatabaseURL(cfg.Database.URL)
+	if strings.Contains(sanitized, secret) || !strings.Contains(sanitized, "REDACTED") {
+		t.Fatalf("SanitizeDatabaseURL did not redact password: %q", sanitized)
 	}
 }

@@ -59,3 +59,10 @@ Workers must never communicate directly with other workers or access authoritati
 - **Typed workloads only**: Only explicitly registered, typed workloads (`count_primes_v1`) are accepted. Arbitrary shell commands, scripts, and uploaded executables are rejected.
 - **Loopback-only default**: Initial controller configuration defaults to `127.0.0.1:9090` and rejects non-loopback listen addresses.
 - **Trusted local environment**: Remote untrusted workers, authentication, and TLS belong to later phases.
+
+## Phase 04 Durable Storage & Fencing Architecture
+
+- **Dual Store Backends**: `store.DistributedStore` is implemented by both `MemoryStore` (`--store memory`, default) and `PostgresStore` (`--store postgres` using `github.com/jackc/pgx/v5`). PostgreSQL is the authoritative source of truth when selected; there is no silent fallback to `MemoryStore` if PostgreSQL becomes unavailable.
+- **Single-Controller Authority & Fencing**: `PostgresStore` acquires a session-level PostgreSQL advisory lock on a dedicated connection (`controller_authority` lock key) and atomically increments `controller_authority.epoch`. Every authoritative mutating transaction verifies `epoch` via `SELECT epoch FROM controller_authority WHERE id = 1 FOR SHARE`, while a background monitor marks the store fenced if the lock-holding connection is lost.
+- **Durable IDs & Time**: Job, session, and attempt IDs are allocated from `id_sequences` in PostgreSQL. Lease, hard-deadline, and retry-readiness checks use `clock_timestamp()` after acquiring row locks (`FOR UPDATE` / `SKIP LOCKED`).
+- **Restart Recovery**: On startup, `PostgresStore.Recover` validates persisted invariants (failing safely with `ErrCorruptStoreState` on corruption), preserves completed tasks and accepted results, preserves unexpired active leases, expires overdue leases/sessions, and reconciles job progress before serving gRPC traffic.
