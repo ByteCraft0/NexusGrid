@@ -13,11 +13,14 @@ import (
 	nexusv1 "github.com/ByteCraft0/NexusGrid/api/nexus/v1"
 	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
+	"github.com/ByteCraft0/NexusGrid/internal/security"
 	"github.com/ByteCraft0/NexusGrid/internal/store"
 	"github.com/ByteCraft0/NexusGrid/internal/store/postgres"
 	"github.com/ByteCraft0/NexusGrid/internal/workloads"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
@@ -77,10 +80,40 @@ func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *work
 		return nil, err
 	}
 
-	grpcSrv := grpc.NewServer(
+	mode := cfg.EffectiveSecurityMode()
+	var sem chan struct{}
+	if cfg.MaxConcurrentRequests > 0 {
+		sem = make(chan struct{}, cfg.MaxConcurrentRequests)
+	}
+
+	serverOpts := []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(cfg.MaxMessageSize),
 		grpc.MaxSendMsgSize(cfg.MaxMessageSize),
-	)
+		grpc.MaxConcurrentStreams(cfg.MaxConcurrentStreams),
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			Time:              30 * time.Second,
+			Timeout:           10 * time.Second,
+			MaxConnectionIdle: 5 * time.Minute,
+		}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime:             5 * time.Second,
+			PermitWithoutStream: true,
+		}),
+		grpc.UnaryInterceptor(makeAuthUnaryInterceptor(mode, sem)),
+		grpc.StreamInterceptor(rejectAllStreamsInterceptor),
+		grpc.UnknownServiceHandler(func(_ any, _ grpc.ServerStream) error {
+			return status.Error(codes.PermissionDenied, "unknown or unauthorized RPC service")
+		}),
+	}
+	if mode == security.SecurityModeMTLS {
+		tlsCfg, err := security.LoadServerTLSConfig(cfg.TLS)
+		if err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidEngineConfig, err)
+		}
+		serverOpts = append(serverOpts, grpc.Creds(credentials.NewTLS(tlsCfg)))
+	}
+
+	grpcSrv := grpc.NewServer(serverOpts...)
 
 	s := &Server{
 		cfg:        cfg,
@@ -175,6 +208,15 @@ func applyConfigDefaults(cfg *config.ControllerConfig) {
 	if cfg.MaxSlotsPerWorker <= 0 {
 		cfg.MaxSlotsPerWorker = config.DefaultMaxSlotsPerWorker
 	}
+	if cfg.MaxConcurrentStreams == 0 {
+		cfg.MaxConcurrentStreams = config.DefaultMaxConcurrentStreams
+	}
+	if cfg.MaxConcurrentRequests <= 0 {
+		cfg.MaxConcurrentRequests = config.DefaultMaxConcurrentRequests
+	}
+	if cfg.SecurityMode == "" {
+		cfg.SecurityMode = cfg.EffectiveSecurityMode()
+	}
 }
 
 // Start binds the configured loopback address and starts serving gRPC requests in the background.
@@ -194,6 +236,11 @@ func (s *Server) Start() (net.Addr, error) {
 func (s *Server) StartWithListener(lis net.Listener) error {
 	if lis == nil {
 		return fmt.Errorf("%w: listener must not be nil", ErrInvalidEngineConfig)
+	}
+	if s.cfg.EffectiveSecurityMode() == security.SecurityModeLoopback {
+		if tcpAddr, ok := lis.Addr().(*net.TCPAddr); ok && tcpAddr.IP != nil && !tcpAddr.IP.IsLoopback() {
+			return fmt.Errorf("%w: plaintext loopback mode cannot serve on non-loopback listener %s", ErrInvalidEngineConfig, lis.Addr().String())
+		}
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -295,6 +342,8 @@ func (s *Server) nextJobID() (domain.JobID, error) {
 
 func mapStoreRPCError(err error) error {
 	switch {
+	case errors.Is(err, store.ErrUnauthorized):
+		return status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, store.ErrDatabaseUnavailable):
 		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, store.ErrControllerFenced):
@@ -316,6 +365,10 @@ func (s *Server) Addr() string {
 
 // SubmitJob creates a new job atomically or returns the existing job for an identical request_id.
 func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (*nexusv1.SubmitJobResponse, error) {
+	principal, err := requireClientPrincipal(ctx, s.cfg.EffectiveSecurityMode())
+	if err != nil {
+		return nil, err
+	}
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
 	}
@@ -375,6 +428,7 @@ func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (
 
 	job := &domain.Job{
 		ID:              jobID,
+		OwnerID:         domain.PrincipalID(principal.Subject),
 		RequestID:       domain.RequestID(req.GetRequestId()),
 		Workload:        handler.ID(),
 		WorkloadVersion: handler.Version(),
@@ -384,6 +438,7 @@ func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (
 
 	fingerprint := fmt.Sprintf("%s|start=%d|end=%d|chunk=%d", handler.ID(), spec.RangeStart, spec.RangeEnd, spec.ChunkSize)
 	storedJob, deduplicated, err := s.store.SubmitJob(store.SubmitJobParams{
+		OwnerID:     domain.PrincipalID(principal.Subject),
 		RequestID:   domain.RequestID(req.GetRequestId()),
 		Fingerprint: fingerprint,
 		Job:         job,
@@ -415,6 +470,10 @@ const (
 
 // GetJob returns authoritative job status, progress, and terminal outcome.
 func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexusv1.GetJobResponse, error) {
+	principal, err := requireClientPrincipal(ctx, s.cfg.EffectiveSecurityMode())
+	if err != nil {
+		return nil, err
+	}
 	if req == nil || req.GetJobId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "job_id must not be empty")
 	}
@@ -423,8 +482,9 @@ func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexus
 	}
 
 	jobID := domain.JobID(req.GetJobId())
+	ownerID := domain.PrincipalID(principal.Subject)
 	if req.GetSummaryOnly() {
-		job, err := s.store.GetJob(jobID)
+		job, err := s.store.GetJobForOwner(jobID, ownerID)
 		if err != nil {
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, status.Error(codes.NotFound, err.Error())
@@ -447,12 +507,12 @@ func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexus
 	}
 
 	offset := int(req.GetTaskOffset())
-	job, tasks, atts, nextOffset, truncated, err := s.store.GetJobDetailsPage(jobID, offset, limit)
+	job, tasks, atts, nextOffset, truncated, err := s.store.GetJobDetailsPageForOwner(jobID, ownerID, offset, limit)
 	if err != nil {
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, status.Error(codes.NotFound, err.Error())
 		}
-		return nil, status.Error(codes.Internal, err.Error())
+		return nil, mapStoreRPCError(err)
 	}
 	resp, err := toProtoGetJobResponse(job, tasks, atts)
 	if err != nil {
@@ -483,10 +543,14 @@ func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexus
 
 // CancelJob atomically cancels a job and revokes unfinished task ownership.
 func (s *Server) CancelJob(ctx context.Context, req *nexusv1.CancelJobRequest) (*nexusv1.CancelJobResponse, error) {
+	principal, err := requireClientPrincipal(ctx, s.cfg.EffectiveSecurityMode())
+	if err != nil {
+		return nil, err
+	}
 	if req == nil || req.GetJobId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "job_id must not be empty")
 	}
-	job, err := s.store.CancelJob(domain.JobID(req.GetJobId()), req.GetReason())
+	job, err := s.store.CancelJobForOwner(domain.JobID(req.GetJobId()), domain.PrincipalID(principal.Subject), req.GetReason())
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrJobNotFound):
@@ -513,12 +577,17 @@ func (s *Server) RegisterWorker(ctx context.Context, req *nexusv1.RegisterWorker
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
 	}
+	principal, err := authorizeWorkerRequest(ctx, s.cfg.EffectiveSecurityMode(), req.GetWorkerId())
+	if err != nil {
+		return nil, err
+	}
 	supported := make([]domain.WorkloadID, len(req.GetSupportedWorkloads()))
 	for i, w := range req.GetSupportedWorkloads() {
 		supported[i] = domain.WorkloadID(w)
 	}
 
-	sess, deduplicated, err := s.registry.Register(
+	sess, deduplicated, err := s.registry.RegisterForPrincipal(
+		domain.PrincipalID(principal.Subject),
 		domain.WorkerID(req.GetWorkerId()),
 		domain.RegistrationID(req.GetRegistrationId()),
 		supported,
@@ -552,9 +621,15 @@ func (s *Server) Heartbeat(ctx context.Context, req *nexusv1.HeartbeatRequest) (
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
 	}
-	serverTime, err := s.registry.Heartbeat(domain.WorkerID(req.GetWorkerId()), domain.SessionID(req.GetSessionId()), req.GetAvailableSlots())
+	principal, err := authorizeWorkerRequest(ctx, s.cfg.EffectiveSecurityMode(), req.GetWorkerId())
+	if err != nil {
+		return nil, err
+	}
+	serverTime, err := s.registry.HeartbeatForPrincipal(domain.PrincipalID(principal.Subject), domain.WorkerID(req.GetWorkerId()), domain.SessionID(req.GetSessionId()), req.GetAvailableSlots())
 	if err != nil {
 		switch {
+		case errors.Is(err, store.ErrUnauthorized):
+			return nil, status.Error(codes.PermissionDenied, err.Error())
 		case errors.Is(err, ErrInvalidWorkerRegistration), errors.Is(err, store.ErrInvalidStoreInput):
 			return nil, status.Error(codes.InvalidArgument, err.Error())
 		case errors.Is(err, store.ErrWorkerNotFound):
@@ -562,7 +637,7 @@ func (s *Server) Heartbeat(ctx context.Context, req *nexusv1.HeartbeatRequest) (
 		case errors.Is(err, store.ErrSessionInactive):
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		default:
-			return nil, status.Error(codes.Internal, err.Error())
+			return nil, mapStoreRPCError(err)
 		}
 	}
 
@@ -578,12 +653,17 @@ func (s *Server) ClaimTask(ctx context.Context, req *nexusv1.ClaimTaskRequest) (
 	if req == nil {
 		return nil, status.Error(codes.InvalidArgument, "request must not be nil")
 	}
+	principal, err := authorizeWorkerRequest(ctx, s.cfg.EffectiveSecurityMode(), req.GetWorkerId())
+	if err != nil {
+		return nil, err
+	}
 	supported := make([]domain.WorkloadID, len(req.GetSupportedWorkloads()))
 	for i, w := range req.GetSupportedWorkloads() {
 		supported[i] = domain.WorkloadID(w)
 	}
 
 	outcome, err := s.scheduler.Claim(ClaimRequest{
+		PrincipalID:        domain.PrincipalID(principal.Subject),
 		WorkerID:           domain.WorkerID(req.GetWorkerId()),
 		SessionID:          domain.SessionID(req.GetSessionId()),
 		SlotID:             domain.SlotID(req.GetSlotId()),
@@ -636,8 +716,13 @@ func (s *Server) RenewLease(ctx context.Context, req *nexusv1.RenewLeaseRequest)
 	if req == nil || req.GetWorkerId() == "" || req.GetSessionId() == "" || req.GetTaskId() == "" || req.GetAttemptId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id, session_id, task_id, and attempt_id must not be empty")
 	}
+	principal, err := authorizeWorkerRequest(ctx, s.cfg.EffectiveSecurityMode(), req.GetWorkerId())
+	if err != nil {
+		return nil, err
+	}
 
-	att, err := s.store.RenewLease(
+	att, err := s.store.RenewLeaseForPrincipal(
+		domain.PrincipalID(principal.Subject),
 		domain.WorkerID(req.GetWorkerId()),
 		domain.SessionID(req.GetSessionId()),
 		domain.TaskID(req.GetTaskId()),
@@ -646,15 +731,22 @@ func (s *Server) RenewLease(ctx context.Context, req *nexusv1.RenewLeaseRequest)
 		s.cfg.SessionTimeout,
 	)
 	if err != nil {
+		if errors.Is(err, store.ErrUnauthorized) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
+		}
 		return &nexusv1.RenewLeaseResponse{
 			Renewed:         false,
 			RejectionReason: err.Error(),
 		}, nil
 	}
 
+	grantedLease := att.LeaseExpiresAt.Sub(att.UpdatedAt)
+	if grantedLease <= 0 || grantedLease > s.cfg.Lease.LeaseDuration {
+		grantedLease = s.cfg.Lease.LeaseDuration
+	}
 	return &nexusv1.RenewLeaseResponse{
 		Renewed:        true,
-		LeaseDuration:  durationpb.New(s.cfg.Lease.LeaseDuration),
+		LeaseDuration:  durationpb.New(grantedLease),
 		LeaseExpiresAt: timestamppb.New(att.LeaseExpiresAt),
 	}, nil
 }
@@ -663,6 +755,10 @@ func (s *Server) RenewLease(ctx context.Context, req *nexusv1.RenewLeaseRequest)
 func (s *Server) ReportResult(ctx context.Context, req *nexusv1.ReportResultRequest) (*nexusv1.ReportResultResponse, error) {
 	if req == nil || req.GetWorkerId() == "" || req.GetSessionId() == "" || req.GetTaskId() == "" || req.GetAttemptId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "worker_id, session_id, task_id, and attempt_id must not be empty")
+	}
+	principal, err := authorizeWorkerRequest(ctx, s.cfg.EffectiveSecurityMode(), req.GetWorkerId())
+	if err != nil {
+		return nil, err
 	}
 
 	var taskResult domain.TaskResult
@@ -695,6 +791,7 @@ func (s *Server) ReportResult(ctx context.Context, req *nexusv1.ReportResultRequ
 	}
 
 	dup, err := s.store.ReportResult(store.ReportResultParams{
+		PrincipalID:    domain.PrincipalID(principal.Subject),
 		WorkerID:       domain.WorkerID(req.GetWorkerId()),
 		SessionID:      domain.SessionID(req.GetSessionId()),
 		TaskID:         domain.TaskID(req.GetTaskId()),
@@ -705,6 +802,9 @@ func (s *Server) ReportResult(ctx context.Context, req *nexusv1.ReportResultRequ
 		Aggregate:      handler.Aggregate,
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrUnauthorized) {
+			return nil, status.Error(codes.PermissionDenied, err.Error())
+		}
 		return &nexusv1.ReportResultResponse{
 			Accepted:        false,
 			RejectionReason: err.Error(),

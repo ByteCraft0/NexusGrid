@@ -10,14 +10,25 @@ import (
 
 // SubmitJobParams defines inputs for atomic idempotent job creation.
 type SubmitJobParams struct {
+	OwnerID     domain.PrincipalID
 	RequestID   domain.RequestID
 	Fingerprint string
 	Job         *domain.Job
 	Tasks       []*domain.Task
 }
 
+const defaultWorkerPrincipalID = domain.PrincipalID("loopback:worker")
+
+func normalizeWorkerPrincipal(p domain.PrincipalID) domain.PrincipalID {
+	if p == "" {
+		return defaultWorkerPrincipalID
+	}
+	return p
+}
+
 // RegisterWorkerParams defines inputs for registering or refreshing a worker session.
 type RegisterWorkerParams struct {
+	PrincipalID        domain.PrincipalID
 	WorkerID           domain.WorkerID
 	RegistrationID     domain.RegistrationID
 	SupportedWorkloads []domain.WorkloadID
@@ -26,6 +37,7 @@ type RegisterWorkerParams struct {
 
 // ClaimTaskParams defines inputs for atomically claiming a compatible pending task.
 type ClaimTaskParams struct {
+	PrincipalID        domain.PrincipalID
 	WorkerID           domain.WorkerID
 	SessionID          domain.SessionID
 	SlotID             domain.SlotID
@@ -46,6 +58,7 @@ type ClaimTaskOutcome struct {
 
 // ReportResultParams defines inputs for atomically validating and recording an attempt outcome.
 type ReportResultParams struct {
+	PrincipalID    domain.PrincipalID
 	WorkerID       domain.WorkerID
 	SessionID      domain.SessionID
 	TaskID         domain.TaskID
@@ -61,11 +74,17 @@ type DistributedStore interface {
 	Store
 	SubmitJob(params SubmitJobParams) (*domain.Job, bool, error)
 	CancelJob(jobID domain.JobID, reason string) (*domain.Job, error)
+	GetJobForOwner(jobID domain.JobID, ownerID domain.PrincipalID) (*domain.Job, error)
+	GetJobDetailsPageForOwner(jobID domain.JobID, ownerID domain.PrincipalID, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error)
+	CancelJobForOwner(jobID domain.JobID, ownerID domain.PrincipalID, reason string) (*domain.Job, error)
 	RegisterWorker(params RegisterWorkerParams) (*domain.WorkerSession, bool, error)
 	GetWorkerSession(workerID domain.WorkerID) (*domain.WorkerSession, error)
+	GetWorkerSessionForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID) (*domain.WorkerSession, error)
 	Heartbeat(workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (time.Time, error)
+	HeartbeatForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (time.Time, error)
 	ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, error)
 	RenewLease(workerID domain.WorkerID, sessionID domain.SessionID, taskID domain.TaskID, attemptID domain.AttemptID, leaseDuration, sessionTimeout time.Duration) (*domain.Attempt, error)
+	RenewLeaseForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, taskID domain.TaskID, attemptID domain.AttemptID, leaseDuration, sessionTimeout time.Duration) (*domain.Attempt, error)
 	ReportResult(params ReportResultParams) (bool, error)
 	GetAttempt(attemptID domain.AttemptID) (*domain.Attempt, error)
 	GetJobDetails(jobID domain.JobID) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, error)
@@ -82,10 +101,19 @@ func (s *MemoryStore) SubmitJob(params SubmitJobParams) (*domain.Job, bool, erro
 		return nil, false, fmt.Errorf("%w: job %q must have at least one task", ErrInvalidStoreInput, params.Job.ID)
 	}
 
+	ownerID := params.OwnerID
+	if ownerID == "" {
+		ownerID = params.Job.OwnerID
+	}
+	if ownerID == "" {
+		ownerID = "loopback:client"
+	}
+	reqKey := requestKey{ownerID: ownerID, requestID: params.RequestID}
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if rec, exists := s.requestJobs[params.RequestID]; exists {
+	if rec, exists := s.requestJobs[reqKey]; exists {
 		if rec.fingerprint != params.Fingerprint {
 			return nil, false, fmt.Errorf("%w: request_id %q reused with conflicting parameters", ErrConflictingRequest, params.RequestID)
 		}
@@ -113,16 +141,56 @@ func (s *MemoryStore) SubmitJob(params SubmitJobParams) (*domain.Job, bool, erro
 	}
 
 	jobCopy := params.Job.Clone()
+	jobCopy.OwnerID = ownerID
 	jobCopy.RequestID = params.RequestID
 	if err := s.createJobLocked(jobCopy, params.Tasks); err != nil {
 		return nil, false, err
 	}
 
-	s.requestJobs[params.RequestID] = requestRecord{
+	s.requestJobs[reqKey] = requestRecord{
 		jobID:       jobCopy.ID,
 		fingerprint: params.Fingerprint,
 	}
 	return s.jobs[jobCopy.ID].Clone(), false, nil
+}
+
+// GetJobForOwner returns a copy of the job only if owned by ownerID.
+// Non-owned jobs return ErrJobNotFound to avoid job ID enumeration.
+func (s *MemoryStore) GetJobForOwner(jobID domain.JobID, ownerID domain.PrincipalID) (*domain.Job, error) {
+	if jobID == "" {
+		return nil, fmt.Errorf("%w: job_id must not be empty", ErrInvalidStoreInput)
+	}
+	if ownerID == "" {
+		return nil, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	job, ok := s.jobs[jobID]
+	if !ok || job.OwnerID != ownerID {
+		return nil, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+	return job.Clone(), nil
+}
+
+// CancelJobForOwner atomically cancels a job only if owned by ownerID.
+func (s *MemoryStore) CancelJobForOwner(jobID domain.JobID, ownerID domain.PrincipalID, reason string) (*domain.Job, error) {
+	if jobID == "" {
+		return nil, fmt.Errorf("%w: job_id must not be empty", ErrInvalidStoreInput)
+	}
+	if ownerID == "" {
+		return nil, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	job, ok := s.jobs[jobID]
+	if !ok || job.OwnerID != ownerID {
+		return nil, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+	return s.cancelJobLocked(job, reason)
 }
 
 // CancelJob atomically cancels a job, prevents new task claims, and revokes unfinished attempts.
@@ -138,6 +206,11 @@ func (s *MemoryStore) CancelJob(jobID domain.JobID, reason string) (*domain.Job,
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
 	}
+	return s.cancelJobLocked(job, reason)
+}
+
+func (s *MemoryStore) cancelJobLocked(job *domain.Job, reason string) (*domain.Job, error) {
+	jobID := job.ID
 	if job.State == domain.JobStateCancelled {
 		return job.Clone(), nil
 	}
@@ -198,19 +271,23 @@ func (s *MemoryStore) RegisterWorker(params RegisterWorkerParams) (*domain.Worke
 		return nil, false, fmt.Errorf("%w: supported_workloads must not be empty", ErrInvalidStoreInput)
 	}
 
+	principalID := normalizeWorkerPrincipal(params.PrincipalID)
+	wKey := workerKey{principalID: principalID, workerID: params.WorkerID}
 	workloadsCopy := normalizeWorkloads(params.SupportedWorkloads)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if params.RegistrationID != "" {
-		if rec, exists := s.regRecords[params.RegistrationID]; exists {
-			if rec.workerID != params.WorkerID ||
+		rk := regKey{principalID: principalID, registrationID: params.RegistrationID}
+		if rec, exists := s.regRecords[rk]; exists {
+			if rec.principalID != principalID ||
+				rec.workerID != params.WorkerID ||
 				rec.slots != params.TotalSlots ||
 				!equalWorkloads(rec.workloads, workloadsCopy) {
 				return nil, false, fmt.Errorf("%w: registration_id %q reused with conflicting parameters", ErrConflictingRegistration, params.RegistrationID)
 			}
-			if cur, ok := s.workers[rec.workerID]; ok && cur.SessionID == rec.sessionID && cur.Status == domain.SessionStatusActive {
+			if cur, ok := s.workers[wKey]; ok && cur.SessionID == rec.sessionID && cur.Status == domain.SessionStatusActive {
 				return cur.Clone(), true, nil
 			}
 			return nil, false, fmt.Errorf("%w: registration_id %q refers to an inactive or replaced session", ErrSessionInactive, params.RegistrationID)
@@ -221,7 +298,7 @@ func (s *MemoryStore) RegisterWorker(params RegisterWorkerParams) (*domain.Worke
 		return nil, false, fmt.Errorf("%w: available_slots (%d) exceeds maximum (%d)", ErrResourceLimitExceeded, params.TotalSlots, s.limits.MaxSlotsPerWorker)
 	}
 
-	existing, exists := s.workers[params.WorkerID]
+	existing, exists := s.workers[wKey]
 	if exists && existing.Status == domain.SessionStatusActive {
 		return nil, false, fmt.Errorf("%w: worker %q already has active session %q", ErrSessionActive, params.WorkerID, existing.SessionID)
 	}
@@ -254,6 +331,7 @@ func (s *MemoryStore) RegisterWorker(params RegisterWorkerParams) (*domain.Worke
 	sessionID := domain.SessionID(fmt.Sprintf("sess-%s-%06d", params.WorkerID, s.seq))
 
 	sess := &domain.WorkerSession{
+		PrincipalID:        principalID,
 		WorkerID:           params.WorkerID,
 		SessionID:          sessionID,
 		SupportedWorkloads: workloadsCopy,
@@ -264,17 +342,19 @@ func (s *MemoryStore) RegisterWorker(params RegisterWorkerParams) (*domain.Worke
 		LastHeartbeatAt:    now,
 	}
 
-	s.workers[params.WorkerID] = sess
-	s.sessions[sessionID] = params.WorkerID
+	s.workers[wKey] = sess
+	s.sessions[sessionID] = wKey
 
 	if params.RegistrationID != "" {
-		s.regRecords[params.RegistrationID] = regRecord{
-			workerID:  params.WorkerID,
-			sessionID: sessionID,
-			workloads: workloadsCopy,
-			slots:     params.TotalSlots,
+		rk := regKey{principalID: principalID, registrationID: params.RegistrationID}
+		s.regRecords[rk] = regRecord{
+			principalID: principalID,
+			workerID:    params.WorkerID,
+			sessionID:   sessionID,
+			workloads:   workloadsCopy,
+			slots:       params.TotalSlots,
 		}
-		s.regOrder = append(s.regOrder, params.RegistrationID)
+		s.regOrder = append(s.regOrder, rk)
 	}
 
 	return sess.Clone(), false, nil
@@ -295,47 +375,59 @@ func (s *MemoryStore) pruneInactiveRegRecordsLocked() {
 	// Prune only records whose sessions are no longer active; active-session replay records
 	// are always preserved, and excess capacity is rejected with ErrResourceLimitExceeded.
 	remaining := s.regOrder[:0]
-	for _, rid := range s.regOrder {
+	for _, rk := range s.regOrder {
 		if len(s.regRecords) < maxRecs {
-			remaining = append(remaining, rid)
+			remaining = append(remaining, rk)
 			continue
 		}
-		rec, ok := s.regRecords[rid]
+		rec, ok := s.regRecords[rk]
 		if !ok {
 			continue
 		}
-		cur, exists := s.workers[rec.workerID]
+		cur, exists := s.workers[workerKey{principalID: rec.principalID, workerID: rec.workerID}]
 		if !exists || cur.SessionID != rec.sessionID || cur.Status != domain.SessionStatusActive {
-			delete(s.regRecords, rid)
+			delete(s.regRecords, rk)
 			continue
 		}
-		remaining = append(remaining, rid)
+		remaining = append(remaining, rk)
 	}
 	s.regOrder = remaining
 }
 
-// GetWorkerSession returns a defensive copy of a registered worker's current session.
+// GetWorkerSession returns a defensive copy of a registered worker's current session in the default loopback principal scope.
 func (s *MemoryStore) GetWorkerSession(workerID domain.WorkerID) (*domain.WorkerSession, error) {
+	return s.GetWorkerSessionForPrincipal(defaultWorkerPrincipalID, workerID)
+}
+
+// GetWorkerSessionForPrincipal returns a defensive copy of a registered worker's current session for the given principal.
+func (s *MemoryStore) GetWorkerSessionForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID) (*domain.WorkerSession, error) {
+	principalID = normalizeWorkerPrincipal(principalID)
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	sess, ok := s.workers[workerID]
+	sess, ok := s.workers[workerKey{principalID: principalID, workerID: workerID}]
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrWorkerNotFound, workerID)
 	}
 	return sess.Clone(), nil
 }
 
-// Heartbeat updates worker liveness without renewing any task leases.
+// Heartbeat updates worker liveness without renewing any task leases in the default loopback principal scope.
 func (s *MemoryStore) Heartbeat(workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (time.Time, error) {
+	return s.HeartbeatForPrincipal(defaultWorkerPrincipalID, workerID, sessionID, sessionTimeout)
+}
+
+// HeartbeatForPrincipal updates worker liveness without renewing any task leases for the given principal.
+func (s *MemoryStore) HeartbeatForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (time.Time, error) {
 	if workerID == "" || sessionID == "" {
 		return time.Time{}, fmt.Errorf("%w: worker_id and session_id must not be empty", ErrInvalidStoreInput)
 	}
+	principalID = normalizeWorkerPrincipal(principalID)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	sess, err := s.validateActiveSessionLocked(workerID, sessionID, sessionTimeout)
+	sess, err := s.validateActiveSessionLocked(principalID, workerID, sessionID, sessionTimeout)
 	if err != nil {
 		return time.Time{}, err
 	}
@@ -357,10 +449,12 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 		return nil, fmt.Errorf("%w: invalid lease_duration or attempt_deadline", ErrInvalidStoreInput)
 	}
 
+	principalID := normalizeWorkerPrincipal(params.PrincipalID)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	sess, err := s.validateActiveSessionLocked(params.WorkerID, params.SessionID, params.SessionTimeout)
+	sess, err := s.validateActiveSessionLocked(principalID, params.WorkerID, params.SessionID, params.SessionTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -370,8 +464,10 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 
 	// Idempotent claim replay check.
 	if rec, exists := s.claimAttempts[params.ClaimID]; exists {
-		if rec.workerID != params.WorkerID ||
-			rec.sessionID != params.SessionID ||
+		if rec.principalID != principalID || rec.workerID != params.WorkerID {
+			return nil, fmt.Errorf("%w: claim_id %q belongs to another worker", ErrUnauthorized, params.ClaimID)
+		}
+		if rec.sessionID != params.SessionID ||
 			rec.slotID != params.SlotID ||
 			!equalWorkloads(rec.workloads, reqWorkloads) {
 			return nil, fmt.Errorf("%w: claim_id %q reused with conflicting parameters", ErrConflictingClaim, params.ClaimID)
@@ -467,6 +563,7 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 		JobID:          selectedJob.ID,
 		TaskID:         selectedTask.ID,
 		AttemptNumber:  selectedTask.AttemptCount,
+		PrincipalID:    principalID,
 		WorkerID:       params.WorkerID,
 		SessionID:      params.SessionID,
 		SlotID:         params.SlotID,
@@ -486,11 +583,12 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 	s.slotAttempts[sk] = attemptID
 	sess.OccupiedSlots++
 	s.claimAttempts[params.ClaimID] = claimRecord{
-		workerID:  params.WorkerID,
-		sessionID: params.SessionID,
-		slotID:    params.SlotID,
-		workloads: reqWorkloads,
-		attemptID: attemptID,
+		principalID: principalID,
+		workerID:    params.WorkerID,
+		sessionID:   params.SessionID,
+		slotID:      params.SlotID,
+		workloads:   reqWorkloads,
+		attemptID:   attemptID,
 	}
 	s.refreshJobProgressLocked(selectedJob.ID)
 
@@ -500,19 +598,25 @@ func (s *MemoryStore) ClaimTask(params ClaimTaskParams) (*ClaimTaskOutcome, erro
 	}, nil
 }
 
-// RenewLease explicitly extends an active attempt's lease up to its hard execution deadline.
+// RenewLease explicitly extends an active attempt's lease up to its hard execution deadline in the default loopback principal scope.
 func (s *MemoryStore) RenewLease(workerID domain.WorkerID, sessionID domain.SessionID, taskID domain.TaskID, attemptID domain.AttemptID, leaseDuration, sessionTimeout time.Duration) (*domain.Attempt, error) {
+	return s.RenewLeaseForPrincipal(defaultWorkerPrincipalID, workerID, sessionID, taskID, attemptID, leaseDuration, sessionTimeout)
+}
+
+// RenewLeaseForPrincipal explicitly extends an active attempt's lease up to its hard execution deadline for the given principal.
+func (s *MemoryStore) RenewLeaseForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, taskID domain.TaskID, attemptID domain.AttemptID, leaseDuration, sessionTimeout time.Duration) (*domain.Attempt, error) {
 	if workerID == "" || sessionID == "" || taskID == "" || attemptID == "" {
 		return nil, fmt.Errorf("%w: worker_id, session_id, task_id, and attempt_id must not be empty", ErrInvalidStoreInput)
 	}
 	if leaseDuration <= 0 {
 		return nil, fmt.Errorf("%w: lease_duration must be positive", ErrInvalidStoreInput)
 	}
+	principalID = normalizeWorkerPrincipal(principalID)
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, err := s.validateActiveSessionLocked(workerID, sessionID, sessionTimeout); err != nil {
+	if _, err := s.validateActiveSessionLocked(principalID, workerID, sessionID, sessionTimeout); err != nil {
 		return nil, err
 	}
 
@@ -520,7 +624,10 @@ func (s *MemoryStore) RenewLease(workerID domain.WorkerID, sessionID domain.Sess
 	if !ok {
 		return nil, fmt.Errorf("%w: %q", ErrAttemptNotFound, attemptID)
 	}
-	if att.TaskID != taskID || att.WorkerID != workerID || att.SessionID != sessionID {
+	if att.PrincipalID != principalID || att.WorkerID != workerID {
+		return nil, fmt.Errorf("%w: attempt %q belongs to another worker", ErrUnauthorized, attemptID)
+	}
+	if att.TaskID != taskID || att.SessionID != sessionID {
 		return nil, fmt.Errorf("%w: attempt %q ownership mismatch", ErrAttemptNotActive, attemptID)
 	}
 	if att.State != domain.AttemptStateActive {
@@ -562,6 +669,8 @@ func (s *MemoryStore) ReportResult(params ReportResultParams) (bool, error) {
 		return false, fmt.Errorf("%w: exactly one of result or failure must be provided", ErrInvalidStoreInput)
 	}
 
+	principalID := normalizeWorkerPrincipal(params.PrincipalID)
+
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
@@ -569,7 +678,10 @@ func (s *MemoryStore) ReportResult(params ReportResultParams) (bool, error) {
 	if !ok {
 		return false, fmt.Errorf("%w: %q", ErrAttemptNotFound, params.AttemptID)
 	}
-	if att.TaskID != params.TaskID || att.WorkerID != params.WorkerID || att.SessionID != params.SessionID {
+	if att.PrincipalID != principalID || att.WorkerID != params.WorkerID {
+		return false, fmt.Errorf("%w: attempt %q belongs to another worker", ErrUnauthorized, params.AttemptID)
+	}
+	if att.TaskID != params.TaskID || att.SessionID != params.SessionID {
 		return false, fmt.Errorf("%w: attempt %q ownership mismatch", ErrAttemptNotActive, params.AttemptID)
 	}
 
@@ -732,6 +844,26 @@ func (s *MemoryStore) GetJobDetails(jobID domain.JobID) (*domain.Job, []*domain.
 	return job.Clone(), tasks, atts, nil
 }
 
+// GetJobDetailsPageForOwner returns a paginated defensive snapshot of the job only if owned by ownerID.
+// Non-owned jobs return ErrJobNotFound to avoid job ID enumeration.
+func (s *MemoryStore) GetJobDetailsPageForOwner(jobID domain.JobID, ownerID domain.PrincipalID, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error) {
+	if offset < 0 || limit < 0 {
+		return nil, nil, nil, 0, false, fmt.Errorf("%w: offset and limit must be non-negative", ErrInvalidStoreInput)
+	}
+	if ownerID == "" {
+		return nil, nil, nil, 0, false, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	job, ok := s.jobs[jobID]
+	if !ok || job.OwnerID != ownerID {
+		return nil, nil, nil, 0, false, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
+	}
+	return s.getJobDetailsPageLocked(job, offset, limit)
+}
+
 // GetJobDetailsPage returns a paginated defensive snapshot of the job, a bounded slice of its ordered tasks,
 // and only the latest/current attempt metadata needed for TaskStatus reporting.
 func (s *MemoryStore) GetJobDetailsPage(jobID domain.JobID, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error) {
@@ -746,6 +878,11 @@ func (s *MemoryStore) GetJobDetailsPage(jobID domain.JobID, offset, limit int) (
 	if !ok {
 		return nil, nil, nil, 0, false, fmt.Errorf("%w: %q", ErrJobNotFound, jobID)
 	}
+	return s.getJobDetailsPageLocked(job, offset, limit)
+}
+
+func (s *MemoryStore) getJobDetailsPageLocked(job *domain.Job, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error) {
+	jobID := job.ID
 	ids := s.jobTasks[jobID]
 	ordered := make([]*domain.Task, 0, len(ids))
 	for _, tid := range ids {
@@ -848,12 +985,15 @@ func (s *MemoryStore) expireSessionAttemptsLocked(sessionID domain.SessionID, no
 	return expired
 }
 
-func (s *MemoryStore) validateActiveSessionLocked(workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (*domain.WorkerSession, error) {
-	mappedWorkerID, ok := s.sessions[sessionID]
-	if !ok || mappedWorkerID != workerID {
+func (s *MemoryStore) validateActiveSessionLocked(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (*domain.WorkerSession, error) {
+	mappedKey, ok := s.sessions[sessionID]
+	if !ok {
 		return nil, fmt.Errorf("%w: session %q for worker %q", ErrWorkerNotFound, sessionID, workerID)
 	}
-	sess, ok := s.workers[workerID]
+	if mappedKey.principalID != principalID || mappedKey.workerID != workerID {
+		return nil, fmt.Errorf("%w: session %q belongs to another worker", ErrUnauthorized, sessionID)
+	}
+	sess, ok := s.workers[workerKey{principalID: principalID, workerID: workerID}]
 	if !ok || sess.SessionID != sessionID {
 		return nil, fmt.Errorf("%w: worker %q session %q", ErrWorkerNotFound, workerID, sessionID)
 	}
@@ -977,8 +1117,8 @@ func (s *MemoryStore) releaseSlotLocked(sessionID domain.SessionID, slotID domai
 	sk := slotKey{sessionID: sessionID, slotID: slotID}
 	if cur, ok := s.slotAttempts[sk]; ok && cur == attemptID {
 		delete(s.slotAttempts, sk)
-		if workerID, exists := s.sessions[sessionID]; exists {
-			if sess := s.workers[workerID]; sess != nil && sess.OccupiedSlots > 0 {
+		if wk, exists := s.sessions[sessionID]; exists {
+			if sess := s.workers[wk]; sess != nil && sess.OccupiedSlots > 0 {
 				sess.OccupiedSlots--
 			}
 		}

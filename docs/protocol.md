@@ -42,3 +42,12 @@ NexusGrid provides **at-least-once task execution with idempotent result accepta
 - **Cancellation**: `CancelJob` atomically transitions unfinished tasks (including tasks awaiting retry backoff) and revokes active attempt ownership.
 - **Recovery observability**: `GetJobResponse` includes `JobProgress.retrying_tasks`, `JobProgress.total_attempts`, and per-task `TaskStatus` records (`attempt_count`, `current_attempt_id`, `worker_id`, `session_id`, `retry_ready_at`, `last_failure`).
 - **Aggregation**: Only successfully accepted task results contribute to `JobResult`.
+
+
+## Phase 05: Transport Security, Identity, and Authorization
+
+- Remote gRPC requires mutual TLS 1.2+ (`mtls` security mode).
+- Callers authenticate with X.509 `ClientAuth` certificates carrying a single `nexusgrid://client/<id>` or `nexusgrid://worker/<id>` URI SAN.
+- `JobService` RPCs require `client` role and enforce `owner_id` isolation (non-owned jobs return `NOT_FOUND`; `request_id` deduplication is scoped to `(owner_id, request_id)`).
+- `WorkerService` RPCs require `worker` role and enforce `worker_id == cert ID`, session ownership, and attempt ownership (`PERMISSION_DENIED` on spoofing or cross-worker access).
+- Workers anchor relative lease renewal extensions to `callSentAt` before sending `RenewLease`.

@@ -43,6 +43,11 @@ func NewWorkerRegistry(st store.DistributedStore, reg *workloads.Registry, sessi
 
 // Register validates worker identity, slot count, and workload capabilities, then creates/replaces or deduplicates the session.
 func (r *WorkerRegistry) Register(workerID domain.WorkerID, registrationID domain.RegistrationID, supported []domain.WorkloadID, slots int32) (*domain.WorkerSession, bool, error) {
+	return r.RegisterForPrincipal("", workerID, registrationID, supported, slots)
+}
+
+// RegisterForPrincipal validates worker identity and registers a session bound to principalID.
+func (r *WorkerRegistry) RegisterForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, registrationID domain.RegistrationID, supported []domain.WorkloadID, slots int32) (*domain.WorkerSession, bool, error) {
 	if err := validateWorkerID(workerID); err != nil {
 		return nil, false, err
 	}
@@ -59,6 +64,7 @@ func (r *WorkerRegistry) Register(workerID domain.WorkerID, registrationID domai
 	}
 
 	return r.store.RegisterWorker(store.RegisterWorkerParams{
+		PrincipalID:        principalID,
 		WorkerID:           workerID,
 		RegistrationID:     registrationID,
 		SupportedWorkloads: supported,
@@ -68,6 +74,11 @@ func (r *WorkerRegistry) Register(workerID domain.WorkerID, registrationID domai
 
 // Heartbeat validates session liveness and updates the last heartbeat timestamp without renewing leases.
 func (r *WorkerRegistry) Heartbeat(workerID domain.WorkerID, sessionID domain.SessionID, availableSlots int32) (time.Time, error) {
+	return r.HeartbeatForPrincipal("", workerID, sessionID, availableSlots)
+}
+
+// HeartbeatForPrincipal validates session liveness for principalID and updates the last heartbeat timestamp.
+func (r *WorkerRegistry) HeartbeatForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, availableSlots int32) (time.Time, error) {
 	if err := validateWorkerID(workerID); err != nil {
 		return time.Time{}, err
 	}
@@ -77,7 +88,7 @@ func (r *WorkerRegistry) Heartbeat(workerID domain.WorkerID, sessionID domain.Se
 	if availableSlots < 0 {
 		return time.Time{}, fmt.Errorf("%w: available_slots (%d) must be >= 0", ErrInvalidWorkerRegistration, availableSlots)
 	}
-	return r.store.Heartbeat(workerID, sessionID, r.sessionTimeout)
+	return r.store.HeartbeatForPrincipal(principalID, workerID, sessionID, r.sessionTimeout)
 }
 
 // GetSession returns a defensive copy of the worker's registered session.

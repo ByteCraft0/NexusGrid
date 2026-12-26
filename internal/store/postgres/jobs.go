@@ -34,6 +34,14 @@ func (s *PostgresStore) SubmitJob(params store.SubmitJobParams) (*domain.Job, bo
 		return nil, false, fmt.Errorf("%w: job %q must have at least one task", store.ErrInvalidStoreInput, params.Job.ID)
 	}
 
+	ownerID := params.OwnerID
+	if ownerID == "" {
+		ownerID = params.Job.OwnerID
+	}
+	if ownerID == "" {
+		ownerID = "loopback:client"
+	}
+
 	var resultJob *domain.Job
 	var deduplicated bool
 
@@ -42,8 +50,8 @@ func (s *PostgresStore) SubmitJob(params store.SubmitJobParams) (*domain.Job, bo
 		err := tx.QueryRow(ctx, `
 			SELECT job_id, fingerprint
 			FROM job_submission_requests
-			WHERE request_id = $1
-		`, string(params.RequestID)).Scan(&existingJobID, &existingFP)
+			WHERE owner_id = $1 AND request_id = $2
+		`, string(ownerID), string(params.RequestID)).Scan(&existingJobID, &existingFP)
 		if err == nil {
 			if existingFP != params.Fingerprint {
 				return fmt.Errorf("%w: request_id %q reused with conflicting parameters", store.ErrConflictingRequest, params.RequestID)
@@ -103,6 +111,7 @@ func (s *PostgresStore) SubmitJob(params store.SubmitJobParams) (*domain.Job, bo
 		}
 
 		jobCopy := params.Job.Clone()
+		jobCopy.OwnerID = ownerID
 		jobCopy.RequestID = params.RequestID
 		if err := s.createJobTx(ctx, tx, jobCopy, params.Tasks); err != nil {
 			return err
@@ -113,9 +122,9 @@ func (s *PostgresStore) SubmitJob(params store.SubmitJobParams) (*domain.Job, bo
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			INSERT INTO job_submission_requests (request_id, job_id, fingerprint, created_at)
-			VALUES ($1, $2, $3, $4)
-		`, string(params.RequestID), string(jobCopy.ID), params.Fingerprint, now); err != nil {
+			INSERT INTO job_submission_requests (owner_id, request_id, job_id, fingerprint, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+		`, string(ownerID), string(params.RequestID), string(jobCopy.ID), params.Fingerprint, now); err != nil {
 			return mapPGError(err)
 		}
 
@@ -188,14 +197,19 @@ func (s *PostgresStore) createJobTx(ctx context.Context, tx pgx.Tx, job *domain.
 		reqID = &r
 	}
 
+	ownerID := string(job.OwnerID)
+	if ownerID == "" {
+		ownerID = "loopback:client"
+	}
+
 	if _, err := tx.Exec(ctx, `
 		INSERT INTO jobs (
-			job_id, request_id, workload, workload_version, input_json, state,
+			job_id, owner_id, request_id, workload, workload_version, input_json, state,
 			total_tasks, pending_tasks, result_json,
 			failure_code, failure_message, failure_retryable,
 			created_at, updated_at, completed_at
-		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
-	`, string(job.ID), reqID, string(job.Workload), job.WorkloadVersion, inputJSON, state.String(),
+		) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
+	`, string(job.ID), ownerID, reqID, string(job.Workload), job.WorkloadVersion, inputJSON, state.String(),
 		len(tasks), len(tasks), resJSON, fc, fm, fr, createdAt, updatedAt, job.CompletedAt); err != nil {
 		return mapPGError(err)
 	}
@@ -281,7 +295,29 @@ func (s *PostgresStore) GetJob(id domain.JobID) (*domain.Job, error) {
 	return out, err
 }
 
+// GetJobForOwner returns a copy of the job only if owned by ownerID.
+// Non-owned jobs return ErrJobNotFound to prevent job ID enumeration.
+func (s *PostgresStore) GetJobForOwner(id domain.JobID, ownerID domain.PrincipalID) (*domain.Job, error) {
+	if ownerID == "" {
+		return nil, fmt.Errorf("%w: %q", store.ErrJobNotFound, id)
+	}
+	var out *domain.Job
+	err := s.withReadTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
+		j, err := getJobTx(ctx, tx, id)
+		if err != nil {
+			return err
+		}
+		if j.OwnerID != ownerID {
+			return fmt.Errorf("%w: %q", store.ErrJobNotFound, id)
+		}
+		out = j
+		return nil
+	})
+	return out, err
+}
+
 func getJobTx(ctx context.Context, tx pgx.Tx, id domain.JobID) (*domain.Job, error) {
+	var ownerID string
 	var reqID *string
 	var workloadStr, workloadVer, stateStr string
 	var inputJSON, resultJSON []byte
@@ -292,7 +328,7 @@ func getJobTx(ctx context.Context, tx pgx.Tx, id domain.JobID) (*domain.Job, err
 	var completedAt *time.Time
 
 	err := tx.QueryRow(ctx, `
-		SELECT request_id, workload, workload_version, input_json, state,
+		SELECT owner_id, request_id, workload, workload_version, input_json, state,
 		       total_tasks, pending_tasks, leased_tasks, completed_tasks,
 		       failed_tasks, cancelled_tasks, retrying_tasks, total_attempts,
 		       result_json, failure_code, failure_message, failure_retryable,
@@ -300,7 +336,7 @@ func getJobTx(ctx context.Context, tx pgx.Tx, id domain.JobID) (*domain.Job, err
 		FROM jobs
 		WHERE job_id = $1
 	`, string(id)).Scan(
-		&reqID, &workloadStr, &workloadVer, &inputJSON, &stateStr,
+		&ownerID, &reqID, &workloadStr, &workloadVer, &inputJSON, &stateStr,
 		&totalTasks, &pendingTasks, &leasedTasks, &completedTasks,
 		&failedTasks, &cancelledTasks, &retryingTasks, &totalAttempts,
 		&resultJSON, &fc, &fm, &fr,
@@ -348,6 +384,7 @@ func getJobTx(ctx context.Context, tx pgx.Tx, id domain.JobID) (*domain.Job, err
 
 	j := &domain.Job{
 		ID:              id,
+		OwnerID:         domain.PrincipalID(ownerID),
 		Workload:        workloadID,
 		WorkloadVersion: workloadVer,
 		Input:           in,
@@ -888,18 +925,37 @@ func (s *PostgresStore) FinalizeJob(id domain.JobID, result domain.JobResult) er
 
 // CancelJob atomically cancels a job, prevents new task claims, and revokes unfinished attempts.
 func (s *PostgresStore) CancelJob(jobID domain.JobID, reason string) (*domain.Job, error) {
+	return s.cancelJobInternal(jobID, "", false, reason)
+}
+
+// CancelJobForOwner atomically cancels a job only if owned by ownerID.
+// Non-owned jobs return ErrJobNotFound to prevent job ID enumeration.
+func (s *PostgresStore) CancelJobForOwner(jobID domain.JobID, ownerID domain.PrincipalID, reason string) (*domain.Job, error) {
+	if jobID == "" {
+		return nil, fmt.Errorf("%w: job_id must not be empty", store.ErrInvalidStoreInput)
+	}
+	if ownerID == "" {
+		return nil, fmt.Errorf("%w: %q", store.ErrJobNotFound, jobID)
+	}
+	return s.cancelJobInternal(jobID, ownerID, true, reason)
+}
+
+func (s *PostgresStore) cancelJobInternal(jobID domain.JobID, ownerID domain.PrincipalID, checkOwner bool, reason string) (*domain.Job, error) {
 	if jobID == "" {
 		return nil, fmt.Errorf("%w: job_id must not be empty", store.ErrInvalidStoreInput)
 	}
 
 	var out *domain.Job
 	err := s.withAuthTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
-		var stateStr string
-		if err := tx.QueryRow(ctx, `SELECT state FROM jobs WHERE job_id = $1 FOR UPDATE`, string(jobID)).Scan(&stateStr); err != nil {
+		var dbOwnerID, stateStr string
+		if err := tx.QueryRow(ctx, `SELECT owner_id, state FROM jobs WHERE job_id = $1 FOR UPDATE`, string(jobID)).Scan(&dbOwnerID, &stateStr); err != nil {
 			if err == pgx.ErrNoRows {
 				return fmt.Errorf("%w: %q", store.ErrJobNotFound, jobID)
 			}
 			return mapPGError(err)
+		}
+		if checkOwner && domain.PrincipalID(dbOwnerID) != ownerID {
+			return fmt.Errorf("%w: %q", store.ErrJobNotFound, jobID)
 		}
 		state, err := parseJobState(stateStr)
 		if err != nil {
@@ -1029,6 +1085,22 @@ func (s *PostgresStore) GetJobDetails(jobID domain.JobID) (*domain.Job, []*domai
 // GetJobDetailsPage returns a paginated consistent snapshot of the job, a bounded slice of its ordered tasks,
 // and only the latest/current attempt metadata needed for TaskStatus reporting.
 func (s *PostgresStore) GetJobDetailsPage(jobID domain.JobID, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error) {
+	return s.getJobDetailsPageInternal(jobID, "", false, offset, limit)
+}
+
+// GetJobDetailsPageForOwner returns a paginated consistent snapshot of the job only if owned by ownerID.
+// Non-owned jobs return ErrJobNotFound to prevent job ID enumeration.
+func (s *PostgresStore) GetJobDetailsPageForOwner(jobID domain.JobID, ownerID domain.PrincipalID, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error) {
+	if offset < 0 || limit < 0 {
+		return nil, nil, nil, 0, false, fmt.Errorf("%w: offset and limit must be non-negative", store.ErrInvalidStoreInput)
+	}
+	if ownerID == "" {
+		return nil, nil, nil, 0, false, fmt.Errorf("%w: %q", store.ErrJobNotFound, jobID)
+	}
+	return s.getJobDetailsPageInternal(jobID, ownerID, true, offset, limit)
+}
+
+func (s *PostgresStore) getJobDetailsPageInternal(jobID domain.JobID, ownerID domain.PrincipalID, checkOwner bool, offset, limit int) (*domain.Job, []*domain.Task, map[domain.AttemptID]*domain.Attempt, int, bool, error) {
 	if offset < 0 || limit < 0 {
 		return nil, nil, nil, 0, false, fmt.Errorf("%w: offset and limit must be non-negative", store.ErrInvalidStoreInput)
 	}
@@ -1044,6 +1116,9 @@ func (s *PostgresStore) GetJobDetailsPage(jobID domain.JobID, offset, limit int)
 		job, err = getJobTx(ctx, tx, jobID)
 		if err != nil {
 			return err
+		}
+		if checkOwner && job.OwnerID != ownerID {
+			return fmt.Errorf("%w: %q", store.ErrJobNotFound, jobID)
 		}
 		total := len(job.TaskIDs)
 		if offset >= total {
@@ -1075,7 +1150,7 @@ func (s *PostgresStore) GetJobDetailsPage(jobID domain.JobID, offset, limit int)
 
 func loadAttemptsForJobTx(ctx context.Context, tx pgx.Tx, jobID domain.JobID, workload domain.WorkloadID) (map[domain.AttemptID]*domain.Attempt, error) {
 	rows, err := tx.Query(ctx, `
-		SELECT attempt_id, job_id, task_id, attempt_number, worker_id, session_id, slot_id, claim_id,
+		SELECT attempt_id, job_id, task_id, attempt_number, principal_id, worker_id, session_id, slot_id, claim_id,
 		       state, lease_expires_at, hard_deadline, created_at, updated_at, completed_at,
 		       result_json, failure_code, failure_message, failure_retryable,
 		       reported_failure_code, reported_failure_message, reported_failure_retryable
@@ -1095,7 +1170,7 @@ func loadAttemptsByIDsTx(ctx context.Context, tx pgx.Tx, ids []string, workload 
 		return out, nil
 	}
 	rows, err := tx.Query(ctx, `
-		SELECT attempt_id, job_id, task_id, attempt_number, worker_id, session_id, slot_id, claim_id,
+		SELECT attempt_id, job_id, task_id, attempt_number, principal_id, worker_id, session_id, slot_id, claim_id,
 		       state, lease_expires_at, hard_deadline, created_at, updated_at, completed_at,
 		       result_json, failure_code, failure_message, failure_retryable,
 		       reported_failure_code, reported_failure_message, reported_failure_retryable
@@ -1125,7 +1200,7 @@ func scanAttemptsMap(rows pgx.Rows, workload domain.WorkloadID) (map[domain.Atte
 }
 
 func scanAttemptRow(row pgx.Row, workload domain.WorkloadID) (*domain.Attempt, error) {
-	var attID, jobID, taskID, workerID, sessionID, slotID, claimID, stateStr string
+	var attID, jobID, taskID, principalID, workerID, sessionID, slotID, claimID, stateStr string
 	var attemptNum int32
 	var leaseExpiresAt, hardDeadline, createdAt, updatedAt time.Time
 	var completedAt *time.Time
@@ -1134,7 +1209,7 @@ func scanAttemptRow(row pgx.Row, workload domain.WorkloadID) (*domain.Attempt, e
 	var fr, rfr *bool
 
 	if err := row.Scan(
-		&attID, &jobID, &taskID, &attemptNum, &workerID, &sessionID, &slotID, &claimID,
+		&attID, &jobID, &taskID, &attemptNum, &principalID, &workerID, &sessionID, &slotID, &claimID,
 		&stateStr, &leaseExpiresAt, &hardDeadline, &createdAt, &updatedAt, &completedAt,
 		&resJSON, &fc, &fm, &fr, &rfc, &rfm, &rfr,
 	); err != nil {
@@ -1156,6 +1231,7 @@ func scanAttemptRow(row pgx.Row, workload domain.WorkloadID) (*domain.Attempt, e
 		JobID:           domain.JobID(jobID),
 		TaskID:          domain.TaskID(taskID),
 		AttemptNumber:   attemptNum,
+		PrincipalID:     domain.PrincipalID(principalID),
 		WorkerID:        domain.WorkerID(workerID),
 		SessionID:       domain.SessionID(sessionID),
 		SlotID:          domain.SlotID(slotID),

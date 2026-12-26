@@ -91,6 +91,10 @@ var (
 
 	// ErrCorruptStoreState is returned when persisted state violates required invariants on recovery.
 	ErrCorruptStoreState = errors.New("corrupt store state")
+
+	// ErrUnauthorized is returned when an authenticated principal attempts to access or mutate
+	// a resource owned by another principal.
+	ErrUnauthorized = errors.New("unauthorized principal")
 )
 
 // Store defines the narrow persistence contract required by the local execution engine.
@@ -118,16 +122,32 @@ type StoreLimits struct {
 	RetryPolicy            config.RetryPolicy
 }
 
+type requestKey struct {
+	ownerID   domain.PrincipalID
+	requestID domain.RequestID
+}
+
 type requestRecord struct {
 	jobID       domain.JobID
 	fingerprint string
 }
 
+type workerKey struct {
+	principalID domain.PrincipalID
+	workerID    domain.WorkerID
+}
+
+type regKey struct {
+	principalID    domain.PrincipalID
+	registrationID domain.RegistrationID
+}
+
 type regRecord struct {
-	workerID  domain.WorkerID
-	sessionID domain.SessionID
-	workloads []domain.WorkloadID
-	slots     int32
+	principalID domain.PrincipalID
+	workerID    domain.WorkerID
+	sessionID   domain.SessionID
+	workloads   []domain.WorkloadID
+	slots       int32
 }
 
 type slotKey struct {
@@ -136,11 +156,12 @@ type slotKey struct {
 }
 
 type claimRecord struct {
-	workerID  domain.WorkerID
-	sessionID domain.SessionID
-	slotID    domain.SlotID
-	workloads []domain.WorkloadID
-	attemptID domain.AttemptID
+	principalID domain.PrincipalID
+	workerID    domain.WorkerID
+	sessionID   domain.SessionID
+	slotID      domain.SlotID
+	workloads   []domain.WorkloadID
+	attemptID   domain.AttemptID
 }
 
 // MemoryStore is a thread-safe, in-memory implementation of Store and DistributedStore.
@@ -151,13 +172,13 @@ type MemoryStore struct {
 	tasks         map[domain.TaskID]*domain.Task
 	jobTasks      map[domain.JobID][]domain.TaskID
 	jobOrder      []domain.JobID
-	requestJobs   map[domain.RequestID]requestRecord
-	regRecords    map[domain.RegistrationID]regRecord
-	regOrder      []domain.RegistrationID
+	requestJobs   map[requestKey]requestRecord
+	regRecords    map[regKey]regRecord
+	regOrder      []regKey
 	attempts      map[domain.AttemptID]*domain.Attempt
 	claimAttempts map[domain.ClaimID]claimRecord
-	workers       map[domain.WorkerID]*domain.WorkerSession
-	sessions      map[domain.SessionID]domain.WorkerID
+	workers       map[workerKey]*domain.WorkerSession
+	sessions      map[domain.SessionID]workerKey
 	slotAttempts  map[slotKey]domain.AttemptID
 	seq           uint64
 	limits        StoreLimits
@@ -180,12 +201,12 @@ func NewMemoryStoreWithLimits(limits StoreLimits) *MemoryStore {
 		jobs:          make(map[domain.JobID]*domain.Job),
 		tasks:         make(map[domain.TaskID]*domain.Task),
 		jobTasks:      make(map[domain.JobID][]domain.TaskID),
-		requestJobs:   make(map[domain.RequestID]requestRecord),
-		regRecords:    make(map[domain.RegistrationID]regRecord),
+		requestJobs:   make(map[requestKey]requestRecord),
+		regRecords:    make(map[regKey]regRecord),
 		attempts:      make(map[domain.AttemptID]*domain.Attempt),
 		claimAttempts: make(map[domain.ClaimID]claimRecord),
-		workers:       make(map[domain.WorkerID]*domain.WorkerSession),
-		sessions:      make(map[domain.SessionID]domain.WorkerID),
+		workers:       make(map[workerKey]*domain.WorkerSession),
+		sessions:      make(map[domain.SessionID]workerKey),
 		slotAttempts:  make(map[slotKey]domain.AttemptID),
 		limits:        limits,
 		retryPolicy:   policy,

@@ -17,6 +17,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
 )
 
 type tempExecErr struct{ msg string }
@@ -58,7 +59,8 @@ func (s *staleRejectServer) ClaimTask(ctx context.Context, req *nexusv1.ClaimTas
 			Assignment: &nexusv1.TaskAssignment{
 				TaskId: "task-1", JobId: "job-1", AttemptId: "att-1", AttemptNumber: 1,
 				SlotId: req.GetSlotId(), Workload: string(workloads.CountPrimesV1),
-				Params: &nexusv1.TaskAssignment_CountPrimes{CountPrimes: &nexusv1.CountPrimesParams{RangeStart: 1, RangeEnd: 10}},
+				LeaseExpiresAt: timestamppb.New(time.Now().Add(5 * time.Second)),
+				Params:         &nexusv1.TaskAssignment_CountPrimes{CountPrimes: &nexusv1.CountPrimesParams{RangeStart: 1, RangeEnd: 10}},
 			},
 		},
 	}, nil

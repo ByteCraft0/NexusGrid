@@ -144,21 +144,21 @@ func TestPostgresMigrationsAndCompatibility(t *testing.T) {
 		t.Fatalf("expected ErrSchemaNotMigrated, got %v", err)
 	}
 
-	// First Migrate applies v1 and v2.
+	// First Migrate applies v1, v2, v3, and v4.
 	st1, err := postgres.Migrate(ctx, pool)
-	if err != nil || st1.CurrentVersion != 2 || len(st1.Applied) != 2 {
+	if err != nil || st1.CurrentVersion != 4 || len(st1.Applied) != 4 {
 		t.Fatalf("first Migrate = (%+v, %v)", st1, err)
 	}
 
 	// Repeated Migrate is a safe no-op.
 	st2, err := postgres.Migrate(ctx, pool)
-	if err != nil || st2.CurrentVersion != 2 || len(st2.Applied) != 0 {
+	if err != nil || st2.CurrentVersion != 4 || len(st2.Applied) != 0 {
 		t.Fatalf("second Migrate = (%+v, %v)", st2, err)
 	}
 
 	// Compatibility check passes.
 	ver, err := postgres.CheckSchemaCompatibility(ctx, pool)
-	if err != nil || ver != 2 {
+	if err != nil || ver != 4 {
 		t.Fatalf("CheckSchemaCompatibility = (%d, %v)", ver, err)
 	}
 

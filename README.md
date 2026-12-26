@@ -4,23 +4,23 @@ NexusGrid is an open-source distributed computing engine designed for parallel w
 
 ## Development Status
 
-NexusGrid has implemented **Phase 02 (Worker Management and Scheduling)** on top of the Phase 01 local execution engine:
+NexusGrid has implemented **Phase 05 (Secure Multi-Machine Computing)** on top of Phases 00–04:
 
 - Versioned Protobuf and gRPC communication contracts (`api/nexus/v1/`)
-- Reproducible Protobuf code generation tooling (`scripts/`)
-- Centralized loopback-only gRPC controller (`cmd/controller`, `internal/controller`)
-- Concurrency-safe worker registry, session heartbeats, and pull-based task scheduler
-- Atomic in-memory state store (`internal/store`) with lease and deadline enforcement
-- Concurrent worker runtime (`cmd/worker`, `internal/worker`) with multi-slot execution and explicit lease renewal
-- Network-enabled `nexus` CLI (`submit`, `get`, `cancel`) alongside `run-local` (`cmd/nexus`)
-
-Phase 03 automatic task redistribution, retry backoff, persistent PostgreSQL storage, TLS/authentication, and remote untrusted workers are not yet implemented.
+- Centralized gRPC controller (`cmd/controller`, `internal/controller`) with `loopback` and `mtls` security modes
+- Mutual TLS 1.2+ transport with strict X.509 EKU and `nexusgrid://<role>/<id>` URI SAN authentication (`internal/security`)
+- Central RBAC enforcement and store-level client job ownership & worker session/attempt binding
+- Durable PostgreSQL persistence (`internal/store/postgres`) with versioned migrations (`0001`–`0003`) and controller crash recovery
+- Portable certificate provisioning (`nexus cert` and `scripts/gen-certs.{ps1,sh}`)
+- Concurrent worker runtime (`cmd/worker`, `internal/worker`) with network-aware lease timing
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
 - [Communication Protocol](docs/protocol.md)
 - [Development Setup](docs/development.md)
+- [Security Architecture](docs/security.md)
+- [Multi-Machine Setup](docs/multi-machine-setup.md)
 
 ## Quick Start (Trusted Localhost)
 

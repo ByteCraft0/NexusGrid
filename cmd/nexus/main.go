@@ -15,8 +15,10 @@ import (
 	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/controller"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
+	"github.com/ByteCraft0/NexusGrid/internal/security"
 	"github.com/ByteCraft0/NexusGrid/internal/workloads"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
@@ -35,6 +37,8 @@ func runNexus(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 			return runGetCommand(ctx, args[1:], stdout, stderr)
 		case "cancel":
 			return runCancelCommand(ctx, args[1:], stdout, stderr)
+		case "cert":
+			return runCertCommand(args[1:], stdout, stderr)
 		}
 	}
 
@@ -47,6 +51,7 @@ func runNexus(ctx context.Context, args []string, stdout, stderr io.Writer) int 
 		fmt.Fprintln(stdout, "  nexus submit --controller <addr> --workload <id> --start <int64> --end <int64> --chunk-size <int64> [--wait]")
 		fmt.Fprintln(stdout, "  nexus get --controller <addr> --job-id <id> [--wait]")
 		fmt.Fprintln(stdout, "  nexus cancel --controller <addr> --job-id <id> [--reason <text>]")
+		fmt.Fprintln(stdout, "  nexus cert <init-ca|issue-controller|issue-worker|issue-client|inspect> ...")
 		return 0
 	}
 
@@ -150,9 +155,10 @@ func runSubmitCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 		chunkSizeFlag  int64
 		waitFlag       bool
 		waitTimeout    time.Duration
+		tlsCfg         security.TLSConfig
 	)
 
-	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Loopback controller gRPC address")
+	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Controller gRPC address")
 	fs.StringVar(&requestID, "request-id", "", "Optional idempotency request key (auto-generated if omitted)")
 	fs.StringVar(&workloadFlag, "workload", string(workloads.CountPrimesV1), "Approved typed workload identifier")
 	fs.Int64Var(&startFlag, "start", 0, "Inclusive range start (>= 1)")
@@ -160,6 +166,7 @@ func runSubmitCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 	fs.Int64Var(&chunkSizeFlag, "chunk-size", 0, "Task partition chunk size (> 0)")
 	fs.BoolVar(&waitFlag, "wait", false, "Wait for job completion up to --wait-timeout")
 	fs.DurationVar(&waitTimeout, "wait-timeout", 60*time.Second, "Maximum duration to wait when --wait is set")
+	registerTLSFlags(fs, &tlsCfg)
 
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -171,8 +178,8 @@ func runSubmitCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintf(stderr, "submit: unexpected positional arguments: %v\n", fs.Args())
 		return 2
 	}
-	if err := config.ValidateLoopbackAddr(controllerAddr); err != nil {
-		fmt.Fprintf(stderr, "submit: invalid controller address: %v\n", err)
+	if err := validateClientAddrAndTLS(controllerAddr, tlsCfg); err != nil {
+		fmt.Fprintf(stderr, "submit: %v\n", err)
 		return 2
 	}
 
@@ -195,7 +202,7 @@ func runSubmitCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 		requestID = generateRequestID()
 	}
 
-	client, conn, err := dialJobService(controllerAddr)
+	client, conn, err := dialJobService(controllerAddr, tlsCfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "submit: failed to connect to controller: %v\n", err)
 		return 1
@@ -244,11 +251,13 @@ func runGetCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 		jobID          string
 		waitFlag       bool
 		waitTimeout    time.Duration
+		tlsCfg         security.TLSConfig
 	)
-	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Loopback controller gRPC address")
+	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Controller gRPC address")
 	fs.StringVar(&jobID, "job-id", "", "Job ID to inspect")
 	fs.BoolVar(&waitFlag, "wait", false, "Wait for job completion up to --wait-timeout")
 	fs.DurationVar(&waitTimeout, "wait-timeout", 60*time.Second, "Maximum duration to wait when --wait is set")
+	registerTLSFlags(fs, &tlsCfg)
 
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -260,12 +269,12 @@ func runGetCommand(ctx context.Context, args []string, stdout, stderr io.Writer)
 		fmt.Fprintln(stderr, "get: --job-id is required")
 		return 2
 	}
-	if err := config.ValidateLoopbackAddr(controllerAddr); err != nil {
-		fmt.Fprintf(stderr, "get: invalid controller address: %v\n", err)
+	if err := validateClientAddrAndTLS(controllerAddr, tlsCfg); err != nil {
+		fmt.Fprintf(stderr, "get: %v\n", err)
 		return 2
 	}
 
-	client, conn, err := dialJobService(controllerAddr)
+	client, conn, err := dialJobService(controllerAddr, tlsCfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "get: failed to connect to controller: %v\n", err)
 		return 1
@@ -295,10 +304,12 @@ func runCancelCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 		controllerAddr string
 		jobID          string
 		reason         string
+		tlsCfg         security.TLSConfig
 	)
-	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Loopback controller gRPC address")
+	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Controller gRPC address")
 	fs.StringVar(&jobID, "job-id", "", "Job ID to cancel")
 	fs.StringVar(&reason, "reason", "cancelled via nexus CLI", "Cancellation reason")
+	registerTLSFlags(fs, &tlsCfg)
 
 	if err := fs.Parse(args); err != nil {
 		if err == flag.ErrHelp {
@@ -310,12 +321,12 @@ func runCancelCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 		fmt.Fprintln(stderr, "cancel: --job-id is required")
 		return 2
 	}
-	if err := config.ValidateLoopbackAddr(controllerAddr); err != nil {
-		fmt.Fprintf(stderr, "cancel: invalid controller address: %v\n", err)
+	if err := validateClientAddrAndTLS(controllerAddr, tlsCfg); err != nil {
+		fmt.Fprintf(stderr, "cancel: %v\n", err)
 		return 2
 	}
 
-	client, conn, err := dialJobService(controllerAddr)
+	client, conn, err := dialJobService(controllerAddr, tlsCfg)
 	if err != nil {
 		fmt.Fprintf(stderr, "cancel: failed to connect to controller: %v\n", err)
 		return 1
@@ -425,9 +436,48 @@ func printGetJobResponse(stdout io.Writer, resp *nexusv1.GetJobResponse) {
 	}
 }
 
-func dialJobService(addr string) (nexusv1.JobServiceClient, *grpc.ClientConn, error) {
+func registerTLSFlags(fs *flag.FlagSet, tlsCfg *security.TLSConfig) {
+	fs.StringVar(&tlsCfg.CAFile, "tls-ca", os.Getenv("NEXUSGRID_TLS_CA"), "Path to CA certificate bundle")
+	fs.StringVar(&tlsCfg.CertFile, "tls-cert", os.Getenv("NEXUSGRID_TLS_CERT"), "Path to client TLS certificate")
+	fs.StringVar(&tlsCfg.KeyFile, "tls-key", os.Getenv("NEXUSGRID_TLS_KEY"), "Path to client TLS private key")
+	fs.StringVar(&tlsCfg.ServerName, "server-name", os.Getenv("NEXUSGRID_TLS_SERVER_NAME"), "Expected TLS server name for controller certificate verification")
+}
+
+func validateClientAddrAndTLS(addr string, tlsCfg security.TLSConfig) error {
+	if tlsCfg.HasAnyPath() {
+		if err := config.ValidateRemoteAddr(addr); err != nil {
+			return fmt.Errorf("invalid controller address: %w", err)
+		}
+		if err := tlsCfg.ValidateComplete(); err != nil {
+			return fmt.Errorf("invalid TLS configuration: %w", err)
+		}
+		if _, _, err := security.LoadClientTLSConfig(tlsCfg, security.RoleClient, ""); err != nil {
+			return fmt.Errorf("invalid client TLS credentials: %w", err)
+		}
+		return nil
+	}
+	if err := config.ValidateLoopbackAddr(addr); err != nil {
+		return fmt.Errorf("invalid controller address: %w (remote controller requires mTLS)", err)
+	}
+	return nil
+}
+
+func dialJobService(addr string, tlsCfg security.TLSConfig) (nexusv1.JobServiceClient, *grpc.ClientConn, error) {
+	var creds credentials.TransportCredentials
+	if tlsCfg.HasAnyPath() {
+		loaded, _, err := security.LoadClientTLSConfig(tlsCfg, security.RoleClient, "")
+		if err != nil {
+			return nil, nil, err
+		}
+		creds = credentials.NewTLS(loaded)
+	} else {
+		if err := config.ValidateLoopbackAddr(addr); err != nil {
+			return nil, nil, err
+		}
+		creds = insecure.NewCredentials()
+	}
 	conn, err := grpc.NewClient(addr,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(creds),
 		grpc.WithDefaultCallOptions(
 			grpc.MaxCallRecvMsgSize(config.DefaultMaxMessageSize),
 			grpc.MaxCallSendMsgSize(config.DefaultMaxMessageSize),

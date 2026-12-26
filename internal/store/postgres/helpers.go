@@ -524,7 +524,17 @@ func containsWorkload(list []domain.WorkloadID, target domain.WorkloadID) bool {
 	return false
 }
 
-func validateActiveSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration, s *PostgresStore) (*domain.WorkerSession, time.Time, error) {
+const defaultWorkerPrincipalID = domain.PrincipalID("loopback:worker")
+
+func normalizeWorkerPrincipal(p domain.PrincipalID) domain.PrincipalID {
+	if p == "" {
+		return defaultWorkerPrincipalID
+	}
+	return p
+}
+
+func validateActiveSessionTx(ctx context.Context, tx pgx.Tx, principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration, s *PostgresStore) (*domain.WorkerSession, time.Time, error) {
+	principalID = normalizeWorkerPrincipal(principalID)
 	var dbSessionID, statusStr string
 	var workloadsStr []string
 	var totalSlots, occupiedSlots int32
@@ -533,17 +543,27 @@ func validateActiveSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.Wor
 	err := tx.QueryRow(ctx, `
 		SELECT session_id, supported_workloads, total_slots, occupied_slots, status, registered_at, last_heartbeat_at
 		FROM worker_sessions
-		WHERE worker_id = $1
+		WHERE principal_id = $1 AND worker_id = $2
 		FOR UPDATE
-	`, string(workerID)).Scan(&dbSessionID, &workloadsStr, &totalSlots, &occupiedSlots, &statusStr, &registeredAt, &lastHB)
+	`, string(principalID), string(workerID)).Scan(&dbSessionID, &workloadsStr, &totalSlots, &occupiedSlots, &statusStr, &registeredAt, &lastHB)
 	if err != nil {
 		if err == pgx.ErrNoRows {
+			var ownerPrincipal, ownerWorkerID string
+			if ownerErr := tx.QueryRow(ctx, `SELECT principal_id, worker_id FROM worker_sessions WHERE session_id = $1`, string(sessionID)).Scan(&ownerPrincipal, &ownerWorkerID); ownerErr == nil &&
+				(domain.PrincipalID(ownerPrincipal) != principalID || domain.WorkerID(ownerWorkerID) != workerID) {
+				return nil, time.Time{}, fmt.Errorf("%w: session %q belongs to another worker", store.ErrUnauthorized, sessionID)
+			}
 			return nil, time.Time{}, fmt.Errorf("%w: session %q for worker %q", store.ErrWorkerNotFound, sessionID, workerID)
 		}
 		return nil, time.Time{}, mapPGError(err)
 	}
 
 	if domain.SessionID(dbSessionID) != sessionID {
+		var ownerPrincipal, ownerWorkerID string
+		if ownerErr := tx.QueryRow(ctx, `SELECT principal_id, worker_id FROM worker_sessions WHERE session_id = $1`, string(sessionID)).Scan(&ownerPrincipal, &ownerWorkerID); ownerErr == nil &&
+			(domain.PrincipalID(ownerPrincipal) != principalID || domain.WorkerID(ownerWorkerID) != workerID) {
+			return nil, time.Time{}, fmt.Errorf("%w: session %q belongs to another worker", store.ErrUnauthorized, sessionID)
+		}
 		return nil, time.Time{}, fmt.Errorf("%w: worker %q session %q", store.ErrWorkerNotFound, workerID, sessionID)
 	}
 	status, err := parseSessionStatus(statusStr)
@@ -560,8 +580,8 @@ func validateActiveSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.Wor
 	}
 	if sessionTimeout > 0 && now.Sub(lastHB) > sessionTimeout {
 		if _, err := tx.Exec(ctx, `
-			UPDATE worker_sessions SET status = 'inactive' WHERE worker_id = $1
-		`, string(workerID)); err != nil {
+			UPDATE worker_sessions SET status = 'inactive' WHERE principal_id = $1 AND worker_id = $2
+		`, string(principalID), string(workerID)); err != nil {
 			return nil, time.Time{}, mapPGError(err)
 		}
 		if _, err := s.expireSessionAttemptsTx(ctx, tx, sessionID, now, "worker session timed out"); err != nil {
@@ -571,6 +591,7 @@ func validateActiveSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.Wor
 	}
 
 	return &domain.WorkerSession{
+		PrincipalID:        principalID,
 		WorkerID:           workerID,
 		SessionID:          sessionID,
 		SupportedWorkloads: stringsToWorkloads(workloadsStr),

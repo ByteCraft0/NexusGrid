@@ -103,6 +103,7 @@ type JobResult interface {
 // Job represents an executable unit of work owned by the engine.
 type Job struct {
 	ID              JobID
+	OwnerID         PrincipalID
 	RequestID       RequestID
 	Workload        WorkloadID
 	WorkloadVersion string
@@ -263,6 +264,7 @@ type Attempt struct {
 	JobID           JobID
 	TaskID          TaskID
 	AttemptNumber   int32
+	PrincipalID     PrincipalID
 	WorkerID        WorkerID
 	SessionID       SessionID
 	SlotID          SlotID
@@ -298,6 +300,7 @@ func (a *Attempt) Clone() *Attempt {
 
 // WorkerSession represents a controller-tracked worker registration and session state.
 type WorkerSession struct {
+	PrincipalID        PrincipalID
 	WorkerID           WorkerID
 	SessionID          SessionID
 	SupportedWorkloads []WorkloadID

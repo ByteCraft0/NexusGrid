@@ -12,9 +12,11 @@ import (
 	nexusv1 "github.com/ByteCraft0/NexusGrid/api/nexus/v1"
 	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
+	"github.com/ByteCraft0/NexusGrid/internal/security"
 	"github.com/ByteCraft0/NexusGrid/internal/workloads"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -26,6 +28,7 @@ var ErrInvalidWorkerConfig = errors.New("invalid worker configuration")
 // Config defines the runtime configuration for a distributed NexusGrid worker.
 type Config struct {
 	ControllerAddr     string
+	TLS                security.TLSConfig
 	WorkerID           domain.WorkerID
 	Slots              int32
 	SupportedWorkloads []domain.WorkloadID
@@ -49,8 +52,17 @@ func DefaultConfig(workerID domain.WorkerID, slots int32) Config {
 
 // Validate checks worker configuration boundaries.
 func (c Config) Validate() error {
-	if err := config.ValidateLoopbackAddr(c.ControllerAddr); err != nil {
-		return fmt.Errorf("%w: %v", ErrInvalidWorkerConfig, err)
+	if c.TLS.HasAnyPath() {
+		if err := config.ValidateRemoteAddr(c.ControllerAddr); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidWorkerConfig, err)
+		}
+		if err := c.TLS.ValidateComplete(); err != nil {
+			return fmt.Errorf("%w: invalid TLS configuration: %v", ErrInvalidWorkerConfig, err)
+		}
+	} else {
+		if err := config.ValidateLoopbackAddr(c.ControllerAddr); err != nil {
+			return fmt.Errorf("%w: %v (remote controller requires mTLS)", ErrInvalidWorkerConfig, err)
+		}
 	}
 	if c.WorkerID == "" {
 		return fmt.Errorf("%w: worker_id must not be empty", ErrInvalidWorkerConfig)
@@ -123,9 +135,23 @@ func (w *Worker) Run(ctx context.Context) error {
 		ctx = context.Background()
 	}
 
+	var creds credentials.TransportCredentials
+	if w.cfg.TLS.HasAnyPath() {
+		tlsCfg, _, err := security.LoadClientTLSConfig(w.cfg.TLS, security.RoleWorker, string(w.cfg.WorkerID))
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidWorkerConfig, err)
+		}
+		creds = credentials.NewTLS(tlsCfg)
+	} else {
+		if err := config.ValidateLoopbackAddr(w.cfg.ControllerAddr); err != nil {
+			return fmt.Errorf("%w: %v", ErrInvalidWorkerConfig, err)
+		}
+		creds = insecure.NewCredentials()
+	}
+
 	opts := make([]grpc.DialOption, 0, len(w.dialOpts)+2)
 	opts = append(opts,
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(creds),
 		grpc.WithDefaultCallOptions(
 			grpc.MaxCallRecvMsgSize(w.cfg.MaxMessageSize),
 			grpc.MaxCallSendMsgSize(w.cfg.MaxMessageSize),
@@ -306,7 +332,7 @@ func (w *Worker) runSlotLoop(
 		}
 
 		claimID := fmt.Sprintf("%s-%s-claim-%d", w.cfg.WorkerID, slotID, w.claimSeq.Add(1))
-		resp, err := w.claimWithTransportRetry(ctx, client, &nexusv1.ClaimTaskRequest{
+		resp, claimSentAt, err := w.claimWithTransportRetry(ctx, client, &nexusv1.ClaimTaskRequest{
 			WorkerId:           string(w.cfg.WorkerID),
 			SessionId:          string(sessionID),
 			SlotId:             string(slotID),
@@ -342,7 +368,7 @@ func (w *Worker) runSlotLoop(
 			if out.Assignment == nil {
 				continue
 			}
-			w.executeAssignment(ctx, client, sessionID, out.Assignment)
+			w.executeAssignment(ctx, client, sessionID, claimSentAt, out.Assignment)
 		default:
 			if !sleepWithContext(ctx, config.DefaultNoWorkRetryDelay) {
 				return
@@ -355,20 +381,22 @@ func (w *Worker) claimWithTransportRetry(
 	ctx context.Context,
 	client nexusv1.WorkerServiceClient,
 	req *nexusv1.ClaimTaskRequest,
-) (*nexusv1.ClaimTaskResponse, error) {
+) (*nexusv1.ClaimTaskResponse, time.Time, error) {
 	const maxTransportRetries = 2
+	// Anchor to the earliest transmission time so retried/deduplicated claims never extend local ownership.
+	firstSentAt := w.nowTime()
 	for attempt := 0; ; attempt++ {
 		callCtx, cancel := context.WithTimeout(ctx, w.cfg.CallTimeout)
 		resp, err := client.ClaimTask(callCtx, req)
 		cancel()
 		if err == nil {
-			return resp, nil
+			return resp, firstSentAt, nil
 		}
 		if ctx.Err() != nil || !isTransientGRPCError(err) || attempt >= maxTransportRetries {
-			return nil, err
+			return nil, time.Time{}, err
 		}
 		if !sleepWithContext(ctx, w.cfg.ReconnectBackoff) {
-			return nil, ctx.Err()
+			return nil, time.Time{}, ctx.Err()
 		}
 	}
 }
@@ -377,6 +405,7 @@ func (w *Worker) executeAssignment(
 	ctx context.Context,
 	client nexusv1.WorkerServiceClient,
 	sessionID domain.SessionID,
+	claimSentAt time.Time,
 	assignment *nexusv1.TaskAssignment,
 ) {
 	attemptDeadline := config.DefaultAttemptDeadline
@@ -399,12 +428,15 @@ func (w *Worker) executeAssignment(
 		}
 	}
 
-	taskCtx, cancelTask := context.WithTimeout(ctx, attemptDeadline)
+	now := w.nowTime()
+	if claimSentAt.IsZero() || claimSentAt.After(now) {
+		claimSentAt = now
+	}
+	hardDeadline := claimSentAt.Add(attemptDeadline)
+	taskCtx, cancelTask := context.WithDeadline(ctx, hardDeadline)
 	defer cancelTask()
 
-	now := w.nowTime()
-	hardDeadline := now.Add(attemptDeadline)
-	guard := newLeaseGuard(w.nowTime, hardDeadline, leaseDuration, assignment.GetLeaseExpiresAt(), cancelTask)
+	guard := newLeaseGuard(w.nowTime, claimSentAt, hardDeadline, leaseDuration, assignment.GetLeaseExpiresAt(), cancelTask)
 	defer guard.stop()
 
 	if guard.isLost() {
@@ -425,6 +457,7 @@ func (w *Worker) executeAssignment(
 			case <-renewCtx.Done():
 				return
 			case <-ticker.C:
+				callSentAt := w.nowTime()
 				callCtx, cancel := context.WithTimeout(renewCtx, w.cfg.CallTimeout)
 				resp, err := client.RenewLease(callCtx, &nexusv1.RenewLeaseRequest{
 					WorkerId:  string(w.cfg.WorkerID),
@@ -447,7 +480,11 @@ func (w *Worker) executeAssignment(
 					guard.markLost()
 					return
 				}
-				if !guard.applyRenewal(resp.GetLeaseExpiresAt(), leaseDuration) {
+				renewLeaseDur := leaseDuration
+				if d := resp.GetLeaseDuration().AsDuration(); d > 0 && d < renewLeaseDur {
+					renewLeaseDur = d
+				}
+				if !guard.applyRenewal(callSentAt, resp.GetLeaseExpiresAt(), renewLeaseDur) {
 					return
 				}
 			}
@@ -616,6 +653,7 @@ type leaseGuard struct {
 
 func newLeaseGuard(
 	nowFn func() time.Time,
+	claimSentAt time.Time,
 	hardDeadline time.Time,
 	leaseDuration time.Duration,
 	serverExpiresAt *timestamppb.Timestamp,
@@ -625,25 +663,27 @@ func newLeaseGuard(
 		nowFn = time.Now
 	}
 	now := nowFn()
-	expiresAt := now.Add(leaseDuration)
-	if serverExpiresAt != nil {
-		srvExp := serverExpiresAt.AsTime()
-		if !srvExp.After(now) {
-			g := &leaseGuard{
-				nowFn:        nowFn,
-				hardDeadline: hardDeadline,
-				expiresAt:    srvExp,
-				lost:         true,
-				onExpire:     onExpire,
-			}
-			if onExpire != nil {
-				onExpire()
-			}
-			return g
+	if serverExpiresAt == nil || !serverExpiresAt.IsValid() {
+		// Fail closed: never invent a fallback lease when authoritative server expiry is missing or invalid.
+		g := &leaseGuard{
+			nowFn:        nowFn,
+			hardDeadline: hardDeadline,
+			lost:         true,
+			onExpire:     onExpire,
 		}
-		if srvExp.Before(expiresAt) {
-			expiresAt = srvExp
+		if onExpire != nil {
+			onExpire()
 		}
+		return g
+	}
+
+	if claimSentAt.IsZero() || claimSentAt.After(now) {
+		claimSentAt = now
+	}
+	expiresAt := claimSentAt.Add(leaseDuration)
+	srvExp := serverExpiresAt.AsTime()
+	if srvExp.Before(expiresAt) {
+		expiresAt = srvExp
 	}
 	if expiresAt.After(hardDeadline) {
 		expiresAt = hardDeadline
@@ -705,7 +745,7 @@ func (g *leaseGuard) expireAndNotifyLocked() {
 	}
 }
 
-func (g *leaseGuard) applyRenewal(serverExpiresAt *timestamppb.Timestamp, leaseDuration time.Duration) bool {
+func (g *leaseGuard) applyRenewal(callSentAt time.Time, serverExpiresAt *timestamppb.Timestamp, leaseDuration time.Duration) bool {
 	g.mu.Lock()
 	if g.stopped || g.lost {
 		g.mu.Unlock()
@@ -730,17 +770,29 @@ func (g *leaseGuard) applyRenewal(serverExpiresAt *timestamppb.Timestamp, leaseD
 		return false
 	}
 
-	newExpiry := now.Add(leaseDuration)
-	if serverExpiresAt != nil {
-		srvExp := serverExpiresAt.AsTime()
-		if !srvExp.After(now) {
-			// Authoritative lease expiry is already in the past; never extend locally.
-			g.expireAndNotifyLocked()
-			return false
-		}
-		if srvExp.Before(newExpiry) {
-			newExpiry = srvExp
-		}
+	// Conservatively anchor relative lease extension to callSentAt so delayed RPC responses
+	// cannot extend local execution ownership past the controller's lease window.
+	if callSentAt.IsZero() || callSentAt.After(now) {
+		callSentAt = now
+	}
+	newExpiry := callSentAt.Add(leaseDuration)
+	if !newExpiry.After(now) {
+		g.expireAndNotifyLocked()
+		return false
+	}
+	if serverExpiresAt == nil || !serverExpiresAt.IsValid() {
+		// Fail closed: never extend local ownership without a valid authoritative server expiry.
+		g.expireAndNotifyLocked()
+		return false
+	}
+	srvExp := serverExpiresAt.AsTime()
+	if !srvExp.After(now) {
+		// Authoritative lease expiry is already in the past; never extend locally.
+		g.expireAndNotifyLocked()
+		return false
+	}
+	if srvExp.Before(newExpiry) {
+		newExpiry = srvExp
 	}
 	if newExpiry.After(g.hardDeadline) {
 		newExpiry = g.hardDeadline

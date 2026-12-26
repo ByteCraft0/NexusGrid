@@ -247,8 +247,8 @@ func TestControllerWorkerServiceEndToEndRPCs(t *testing.T) {
 		TaskId:    assign.GetTaskId(),
 		AttemptId: assign.GetAttemptId(),
 	})
-	if err != nil || renWrong.GetRenewed() {
-		t.Fatalf("expected RenewLease rejection for wrong worker, got resp=%+v err=%v", renWrong, err)
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("expected PermissionDenied for wrong worker RenewLease, got resp=%+v err=%v", renWrong, err)
 	}
 
 	// ReportResult with negative prime count rejected by validation.

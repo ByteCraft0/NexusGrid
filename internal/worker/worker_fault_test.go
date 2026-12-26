@@ -491,14 +491,14 @@ func TestWorkerLeaseGuardConcurrencyAndSafety(t *testing.T) {
 	// 1. Outdated timer callback cannot cancel a successfully renewed valid lease.
 	var expiredCount atomic.Int32
 	hardDeadline := nowFn().Add(5 * time.Second)
-	g := newLeaseGuard(nowFn, hardDeadline, 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
+	g := newLeaseGuard(nowFn, nowFn(), hardDeadline, 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
 		expiredCount.Add(1)
 	})
 	defer g.stop()
 
 	oldGen := uint64(1)
 	advance(500 * time.Millisecond)
-	if ok := g.applyRenewal(timestamppb.New(nowFn().Add(1*time.Second)), 1*time.Second); !ok {
+	if ok := g.applyRenewal(nowFn(), timestamppb.New(nowFn().Add(1*time.Second)), 1*time.Second); !ok {
 		t.Fatal("expected valid renewal to succeed")
 	}
 	// Simulate delayed/outdated callback from generation 1 firing after renewal.
@@ -509,7 +509,7 @@ func TestWorkerLeaseGuardConcurrencyAndSafety(t *testing.T) {
 
 	// 2. Delayed renewal response with past LeaseExpiresAt cannot extend local lease.
 	pastExpiry := timestamppb.New(nowFn().Add(-10 * time.Millisecond))
-	if ok := g.applyRenewal(pastExpiry, 1*time.Second); ok {
+	if ok := g.applyRenewal(nowFn(), pastExpiry, 1*time.Second); ok {
 		t.Fatal("expected renewal with past server expiry to fail")
 	}
 	if !g.isLost() || expiredCount.Load() != 1 {
@@ -517,13 +517,28 @@ func TestWorkerLeaseGuardConcurrencyAndSafety(t *testing.T) {
 	}
 
 	// Subsequent renewal cannot revive a lost lease.
-	if ok := g.applyRenewal(timestamppb.New(nowFn().Add(2*time.Second)), 1*time.Second); ok {
+	if ok := g.applyRenewal(nowFn(), timestamppb.New(nowFn().Add(2*time.Second)), 1*time.Second); ok {
 		t.Fatal("lost lease must not be revived by late renewal")
+	}
+
+	// 2b. Delayed RPC where callSentAt + leaseDuration <= now (even if serverExpiresAt looks future due to skew).
+	var delayedExpired atomic.Int32
+	gDelayed := newLeaseGuard(nowFn, nowFn(), nowFn().Add(10*time.Second), 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
+		delayedExpired.Add(1)
+	})
+	defer gDelayed.stop()
+	sentAt := nowFn()
+	advance(500 * time.Millisecond)
+	if ok := gDelayed.applyRenewal(sentAt.Add(-600*time.Millisecond), timestamppb.New(nowFn().Add(1*time.Second)), 1*time.Second); ok {
+		t.Fatal("expected renewal with stale callSentAt to fail")
+	}
+	if !gDelayed.isLost() || delayedExpired.Load() != 1 {
+		t.Fatalf("expected ownership loss on stale callSentAt: lost=%v expired=%d", gDelayed.isLost(), delayedExpired.Load())
 	}
 
 	// 3. Initial assignment with expired LeaseExpiresAt must not extend locally.
 	var initExpired atomic.Int32
-	gExpiredInit := newLeaseGuard(nowFn, nowFn().Add(5*time.Second), 1*time.Second, timestamppb.New(nowFn().Add(-1*time.Millisecond)), func() {
+	gExpiredInit := newLeaseGuard(nowFn, nowFn(), nowFn().Add(5*time.Second), 1*time.Second, timestamppb.New(nowFn().Add(-1*time.Millisecond)), func() {
 		initExpired.Add(1)
 	})
 	defer gExpiredInit.stop()
@@ -534,11 +549,11 @@ func TestWorkerLeaseGuardConcurrencyAndSafety(t *testing.T) {
 	// 4. Short remaining lease duration never alters authoritative hardDeadline; subsequent renewal can still extend.
 	var shortLeaseExpired atomic.Int32
 	hdShort := nowFn().Add(5 * time.Second)
-	gShort := newLeaseGuard(nowFn, hdShort, 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
+	gShort := newLeaseGuard(nowFn, nowFn(), hdShort, 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
 		shortLeaseExpired.Add(1)
 	})
 	defer gShort.stop()
-	if ok := gShort.applyRenewal(timestamppb.New(nowFn().Add(10*time.Millisecond)), 1*time.Second); !ok {
+	if ok := gShort.applyRenewal(nowFn(), timestamppb.New(nowFn().Add(10*time.Millisecond)), 1*time.Second); !ok {
 		t.Fatal("expected short-lease renewal to succeed")
 	}
 	gShort.mu.Lock()
@@ -547,7 +562,7 @@ func TestWorkerLeaseGuardConcurrencyAndSafety(t *testing.T) {
 	if !gotHD.Equal(hdShort) {
 		t.Fatalf("short lease renewal mutated hardDeadline: got %v, want %v", gotHD, hdShort)
 	}
-	if ok := gShort.applyRenewal(timestamppb.New(nowFn().Add(1*time.Second)), 1*time.Second); !ok {
+	if ok := gShort.applyRenewal(nowFn(), timestamppb.New(nowFn().Add(1*time.Second)), 1*time.Second); !ok {
 		t.Fatal("expected subsequent renewal to extend up to leaseDuration")
 	}
 	if shortLeaseExpired.Load() != 0 {
@@ -557,13 +572,13 @@ func TestWorkerLeaseGuardConcurrencyAndSafety(t *testing.T) {
 	// 5. Hard attempt deadline remains enforced and caps renewed expiry.
 	var deadlineExpired atomic.Int32
 	hd := nowFn().Add(1500 * time.Millisecond)
-	gHD := newLeaseGuard(nowFn, hd, 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
+	gHD := newLeaseGuard(nowFn, nowFn(), hd, 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
 		deadlineExpired.Add(1)
 	})
 	defer gHD.stop()
 	advance(800 * time.Millisecond)
 	// Server returns expiry 2s from now (past hardDeadline); must cap at hardDeadline.
-	if ok := gHD.applyRenewal(timestamppb.New(nowFn().Add(2*time.Second)), 1*time.Second); !ok {
+	if ok := gHD.applyRenewal(nowFn(), timestamppb.New(nowFn().Add(2*time.Second)), 1*time.Second); !ok {
 		t.Fatal("expected renewal before hard deadline to succeed")
 	}
 	gHD.mu.Lock()
@@ -576,22 +591,22 @@ func TestWorkerLeaseGuardConcurrencyAndSafety(t *testing.T) {
 	if !gHD.isExpired() {
 		t.Fatal("expected isExpired() true at hardDeadline")
 	}
-	if ok := gHD.applyRenewal(timestamppb.New(nowFn().Add(1*time.Second)), 1*time.Second); ok {
+	if ok := gHD.applyRenewal(nowFn(), timestamppb.New(nowFn().Add(1*time.Second)), 1*time.Second); ok {
 		t.Fatal("expected renewal at hardDeadline to fail")
 	}
 	if gHD.isLost() || deadlineExpired.Load() != 1 {
 		t.Fatalf("expected hardDeadline cancellation without mid-lease loss: lost=%v expired=%d", gHD.isLost(), deadlineExpired.Load())
 	}
 
-	// 5. Concurrent fire/applyRenewal/stop stress test: no data race or panic.
-	gRace := newLeaseGuard(time.Now, time.Now().Add(5*time.Second), 50*time.Millisecond, nil, func() {})
+	// 6. Concurrent fire/applyRenewal/stop stress test: no data race or panic.
+	gRace := newLeaseGuard(time.Now, time.Now(), time.Now().Add(5*time.Second), 50*time.Millisecond, timestamppb.New(time.Now().Add(50*time.Millisecond)), func() {})
 	var wg sync.WaitGroup
 	for i := 0; i < 8; i++ {
 		wg.Add(1)
 		go func(id int) {
 			defer wg.Done()
 			for j := 0; j < 20; j++ {
-				gRace.applyRenewal(timestamppb.New(time.Now().Add(50*time.Millisecond)), 50*time.Millisecond)
+				gRace.applyRenewal(time.Now(), timestamppb.New(time.Now().Add(50*time.Millisecond)), 50*time.Millisecond)
 				gRace.fire(uint64(j + 1))
 				_ = gRace.isExpired()
 				_ = gRace.isLost()
@@ -672,4 +687,94 @@ func TestWorkerRepeatedSuccessfulRenewalsDoNotCancel(t *testing.T) {
 
 	cancel()
 	wg.Wait()
+}
+
+func TestWorkerClockSkewAndDelayedResponses(t *testing.T) {
+	var mu sync.Mutex
+	workerNow := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	nowFn := func() time.Time {
+		mu.Lock()
+		defer mu.Unlock()
+		return workerNow
+	}
+	advance := func(d time.Duration) {
+		mu.Lock()
+		workerNow = workerNow.Add(d)
+		mu.Unlock()
+	}
+
+	// 1. Delayed ClaimTask response: sent at T=0 with lease=1s, arrives at T=1.2s -> must fail closed immediately.
+	claimSentAt := nowFn()
+	advance(1200 * time.Millisecond)
+	var delayedClaimExpired atomic.Int32
+	gDelayedClaim := newLeaseGuard(
+		nowFn,
+		claimSentAt,
+		claimSentAt.Add(10*time.Second),
+		1*time.Second,
+		timestamppb.New(nowFn().Add(2*time.Second)),
+		func() { delayedClaimExpired.Add(1) },
+	)
+	defer gDelayedClaim.stop()
+	if !gDelayedClaim.isLost() || delayedClaimExpired.Load() != 1 {
+		t.Fatalf("expected delayed ClaimTask response to fail closed: lost=%v expired=%d", gDelayedClaim.isLost(), delayedClaimExpired.Load())
+	}
+
+	// 2. Worker clock behind controller (e.g. controller +5s): capped by claimSentAt + leaseDuration.
+	claimSentBehind := nowFn()
+	controllerBehindExp := timestamppb.New(claimSentBehind.Add(5*time.Second + 1*time.Second))
+	gBehind := newLeaseGuard(
+		nowFn,
+		claimSentBehind,
+		claimSentBehind.Add(10*time.Second),
+		1*time.Second,
+		controllerBehindExp,
+		func() {},
+	)
+	defer gBehind.stop()
+	gBehind.mu.Lock()
+	behindExp := gBehind.expiresAt
+	gBehind.mu.Unlock()
+	if behindExp.After(claimSentBehind.Add(1 * time.Second)) {
+		t.Fatalf("worker clock behind controller extended lease beyond claimSentAt+leaseDuration: got %v, max %v", behindExp, claimSentBehind.Add(1*time.Second))
+	}
+
+	// 3. Worker clock ahead of controller (e.g. controller -5s): serverExpiresAt <= workerNow -> fails safely.
+	var aheadExpired atomic.Int32
+	claimSentAhead := nowFn()
+	controllerAheadExp := timestamppb.New(claimSentAhead.Add(-5*time.Second + 1*time.Second))
+	gAhead := newLeaseGuard(
+		nowFn,
+		claimSentAhead,
+		claimSentAhead.Add(10*time.Second),
+		1*time.Second,
+		controllerAheadExp,
+		func() { aheadExpired.Add(1) },
+	)
+	defer gAhead.stop()
+	if !gAhead.isLost() || aheadExpired.Load() != 1 {
+		t.Fatalf("expected worker clock ahead of controller to fail safely: lost=%v expired=%d", gAhead.isLost(), aheadExpired.Load())
+	}
+
+	// 4. Missing or invalid server LeaseExpiresAt must fail closed (no unsafe fallback).
+	var nilInitExpired atomic.Int32
+	gNilInit := newLeaseGuard(nowFn, nowFn(), nowFn().Add(5*time.Second), 1*time.Second, nil, func() {
+		nilInitExpired.Add(1)
+	})
+	defer gNilInit.stop()
+	if !gNilInit.isLost() || nilInitExpired.Load() != 1 {
+		t.Fatalf("expected nil initial LeaseExpiresAt to fail closed: lost=%v expired=%d", gNilInit.isLost(), nilInitExpired.Load())
+	}
+
+	var nilRenewExpired atomic.Int32
+	gNilRenew := newLeaseGuard(nowFn, nowFn(), nowFn().Add(5*time.Second), 1*time.Second, timestamppb.New(nowFn().Add(1*time.Second)), func() {
+		nilRenewExpired.Add(1)
+	})
+	defer gNilRenew.stop()
+	if ok := gNilRenew.applyRenewal(nowFn(), nil, 1*time.Second); ok {
+		t.Fatal("expected nil renewal LeaseExpiresAt to fail closed")
+	}
+	if !gNilRenew.isLost() || nilRenewExpired.Load() != 1 {
+		t.Fatalf("expected loss on nil renewal LeaseExpiresAt: lost=%v expired=%d", gNilRenew.isLost(), nilRenewExpired.Load())
+	}
 }

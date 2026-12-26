@@ -17,6 +17,7 @@ var ErrInvalidClaimRequest = errors.New("invalid claim request")
 
 // ClaimRequest represents a validated pull-based scheduling request from a worker slot.
 type ClaimRequest struct {
+	PrincipalID        domain.PrincipalID
 	WorkerID           domain.WorkerID
 	SessionID          domain.SessionID
 	SlotID             domain.SlotID
@@ -87,6 +88,7 @@ func (s *Scheduler) Claim(req ClaimRequest) (*store.ClaimTaskOutcome, error) {
 	}
 
 	return s.store.ClaimTask(store.ClaimTaskParams{
+		PrincipalID:        req.PrincipalID,
 		WorkerID:           req.WorkerID,
 		SessionID:          req.SessionID,
 		SlotID:             req.SlotID,

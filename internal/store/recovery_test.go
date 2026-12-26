@@ -449,8 +449,8 @@ func TestHistoricalFailureReplayCorrectness(t *testing.T) {
 	if _, err := st.ReportResult(ReportResultParams{
 		WorkerID: "w2", SessionID: w2.SessionID, TaskID: c1.Task.ID, AttemptID: c1.Attempt.ID,
 		Failure: origFail,
-	}); !errors.Is(err, ErrAttemptNotActive) {
-		t.Fatalf("expected ErrAttemptNotActive for wrong worker replay, got %v", err)
+	}); !errors.Is(err, ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized for wrong worker replay, got %v", err)
 	}
 
 	// Change retry policy; historical replay must NOT alter outcome, retry budget, or RetryReadyAt.

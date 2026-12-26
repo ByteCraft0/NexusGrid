@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ByteCraft0/NexusGrid/internal/security"
 )
 
 const (
@@ -94,6 +96,12 @@ const (
 
 	// DefaultDBTxTimeout bounds PostgreSQL transactions.
 	DefaultDBTxTimeout = 10 * time.Second
+
+	// DefaultMaxConcurrentStreams bounds per-connection HTTP/2 gRPC streams.
+	DefaultMaxConcurrentStreams uint32 = 128
+
+	// DefaultMaxConcurrentRequests bounds total in-flight RPCs on the controller.
+	DefaultMaxConcurrentRequests = 256
 )
 
 // DefaultRetryDelays returns the default backoff delays between failed attempts.
@@ -276,48 +284,82 @@ func SanitizeDatabaseURL(raw string) string {
 
 // ControllerConfig holds the controller configuration boundaries.
 type ControllerConfig struct {
-	ListenAddr        string
-	StoreBackend      string
-	Database          DatabaseConfig
-	HeartbeatInterval time.Duration
-	NoWorkRetryDelay  time.Duration
-	SessionTimeout    time.Duration
-	CallTimeout       time.Duration
-	ShutdownTimeout   time.Duration
-	MaxMessageSize    int
-	MaxJobs           int
-	MaxTotalTasks     int
-	MaxWorkers        int
-	MaxSlotsPerWorker int
-	Lease             LeaseConfig
-	Retry             RetryPolicy
+	ListenAddr            string
+	SecurityMode          security.SecurityMode
+	TLS                   security.TLSConfig
+	StoreBackend          string
+	Database              DatabaseConfig
+	HeartbeatInterval     time.Duration
+	NoWorkRetryDelay      time.Duration
+	SessionTimeout        time.Duration
+	CallTimeout           time.Duration
+	ShutdownTimeout       time.Duration
+	MaxMessageSize        int
+	MaxConcurrentStreams  uint32
+	MaxConcurrentRequests int
+	MaxJobs               int
+	MaxTotalTasks         int
+	MaxWorkers            int
+	MaxSlotsPerWorker     int
+	Lease                 LeaseConfig
+	Retry                 RetryPolicy
 }
 
 // DefaultControllerConfig returns a valid loopback-only controller configuration.
 func DefaultControllerConfig() ControllerConfig {
 	return ControllerConfig{
-		ListenAddr:        DefaultListenAddr,
-		StoreBackend:      StoreBackendMemory,
-		Database:          DefaultDatabaseConfig(),
-		HeartbeatInterval: DefaultHeartbeatInterval,
-		NoWorkRetryDelay:  DefaultNoWorkRetryDelay,
-		SessionTimeout:    DefaultSessionTimeout,
-		CallTimeout:       DefaultCallTimeout,
-		ShutdownTimeout:   DefaultShutdownTimeout,
-		MaxMessageSize:    DefaultMaxMessageSize,
-		MaxJobs:           DefaultMaxJobs,
-		MaxTotalTasks:     DefaultMaxTotalTasks,
-		MaxWorkers:        DefaultMaxWorkers,
-		MaxSlotsPerWorker: DefaultMaxSlotsPerWorker,
-		Lease:             DefaultLeaseConfig(),
-		Retry:             DefaultRetryPolicy(),
+		ListenAddr:            DefaultListenAddr,
+		SecurityMode:          security.SecurityModeLoopback,
+		StoreBackend:          StoreBackendMemory,
+		Database:              DefaultDatabaseConfig(),
+		HeartbeatInterval:     DefaultHeartbeatInterval,
+		NoWorkRetryDelay:      DefaultNoWorkRetryDelay,
+		SessionTimeout:        DefaultSessionTimeout,
+		CallTimeout:           DefaultCallTimeout,
+		ShutdownTimeout:       DefaultShutdownTimeout,
+		MaxMessageSize:        DefaultMaxMessageSize,
+		MaxConcurrentStreams:  DefaultMaxConcurrentStreams,
+		MaxConcurrentRequests: DefaultMaxConcurrentRequests,
+		MaxJobs:               DefaultMaxJobs,
+		MaxTotalTasks:         DefaultMaxTotalTasks,
+		MaxWorkers:            DefaultMaxWorkers,
+		MaxSlotsPerWorker:     DefaultMaxSlotsPerWorker,
+		Lease:                 DefaultLeaseConfig(),
+		Retry:                 DefaultRetryPolicy(),
 	}
 }
 
-// Validate checks networking boundaries, store backend, intervals, lease configuration, and retry policy.
+// EffectiveSecurityMode resolves the controller security mode from explicit configuration and TLS paths.
+func (c ControllerConfig) EffectiveSecurityMode() security.SecurityMode {
+	if c.SecurityMode != "" {
+		return c.SecurityMode
+	}
+	if c.TLS.HasAnyPath() {
+		return security.SecurityModeMTLS
+	}
+	return security.SecurityModeLoopback
+}
+
+// Validate checks networking boundaries, security mode, store backend, intervals, lease configuration, and retry policy.
 func (c ControllerConfig) Validate() error {
-	if err := ValidateLoopbackAddr(c.ListenAddr); err != nil {
-		return err
+	mode := c.EffectiveSecurityMode()
+	switch mode {
+	case security.SecurityModeLoopback:
+		if err := ValidateLoopbackAddr(c.ListenAddr); err != nil {
+			return fmt.Errorf("plaintext loopback mode requires a loopback address: %w", err)
+		}
+		if c.TLS.HasAnyPath() {
+			return errors.New("TLS flags cannot be partially or fully set in loopback mode; use --security-mode mtls")
+		}
+	case security.SecurityModeMTLS:
+		if err := ValidateListenAddr(c.ListenAddr); err != nil {
+			return err
+		}
+		if err := c.TLS.ValidateComplete(); err != nil {
+			return fmt.Errorf("invalid mTLS configuration: %w", err)
+		}
+	default:
+		return fmt.Errorf("unsupported security mode %q (expected %q or %q)", mode, security.SecurityModeLoopback, security.SecurityModeMTLS)
 	}
 	backend := c.StoreBackend
 	if backend == "" {
@@ -343,6 +385,35 @@ func (c ControllerConfig) Validate() error {
 	}
 	if err := c.Retry.Validate(); err != nil {
 		return fmt.Errorf("invalid retry policy: %w", err)
+	}
+	return nil
+}
+
+// ValidateListenAddr ensures addr uses a valid port (0-65535) suitable for TCP listening.
+func ValidateListenAddr(addr string) error {
+	_, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid address %q: %w", addr, err)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 0 || port > 65535 {
+		return fmt.Errorf("invalid port in %q", addr)
+	}
+	return nil
+}
+
+// ValidateRemoteAddr ensures addr is a valid non-empty host:port for dialing a remote controller.
+func ValidateRemoteAddr(addr string) error {
+	host, portStr, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid controller address %q: %w", addr, err)
+	}
+	if strings.TrimSpace(host) == "" {
+		return fmt.Errorf("controller address %q must include a host", addr)
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("invalid port in %q", addr)
 	}
 	return nil
 }

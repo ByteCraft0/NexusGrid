@@ -31,10 +31,12 @@ bash scripts/gen-proto.sh
 go fmt ./...
 go mod verify
 go vet ./...
-go test -count=1 -v ./...
-go test -cover ./...
+go test -p 1 -count=1 -v ./...
+go test -p 1 -cover ./...
 go build ./...
 ```
+
+> **Note on PostgreSQL test execution (`-p 1`):** Both `internal/store/postgres` and `tests/integration` use isolated PostgreSQL schemas within `NEXUSGRID_TEST_DATABASE_URL`, but PostgreSQL advisory locks (`pg_try_advisory_lock` on `controllerAuthorityLockKey`) are database-wide. Always pass `-p 1` so packages execute sequentially against the shared test database without contending on controller authority locks.
 
 ## Windows PowerShell Manual Acceptance Procedure (Phase 03)
 
@@ -135,3 +137,9 @@ go run ./cmd/controller --listen 127.0.0.1:9090 --store postgres
    `go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id> --wait`
 7. Verify `State: JOB_STATE_COMPLETED`, `Final Aggregated Result: 1565927`, and that previously completed tasks were not re-executed.
 8. Verify Docker volume durability: `docker stop nexusgrid-postgres`, `docker start nexusgrid-postgres`, restart controller, and run `go run ./cmd/nexus get --controller 127.0.0.1:9090 --job-id <job-id>` to confirm the completed job and result persist.
+
+
+## Phase 05: Multi-Machine & Certificate Tooling
+
+- Provision development certificates via `go run ./cmd/nexus cert ...` or `scripts/gen-certs.ps1` / `scripts/gen-certs.sh`.
+- See [Multi-Machine Setup Guide](multi-machine-setup.md) and [Security Architecture](security.md) for TLS configuration, PostgreSQL migration `0003`, and LAN deployment steps.

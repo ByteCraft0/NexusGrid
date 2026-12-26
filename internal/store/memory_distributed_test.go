@@ -749,7 +749,7 @@ func TestMemoryStoreRegistrationReplayEvictionSafety(t *testing.T) {
 	if len(st.regRecords) > 2 {
 		t.Fatalf("expected regRecords bounded <= 2, got %d", len(st.regRecords))
 	}
-	if _, stillPresent := st.regRecords["reg-old-1"]; stillPresent {
+	if _, stillPresent := st.regRecords[regKey{principalID: defaultWorkerPrincipalID, registrationID: "reg-old-1"}]; stillPresent {
 		t.Fatal("expected reg-old-1 to be evicted from bounded replay store")
 	}
 
