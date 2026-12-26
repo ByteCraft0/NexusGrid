@@ -12,6 +12,7 @@ import (
 	"github.com/ByteCraft0/NexusGrid/internal/buildinfo"
 	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
+	"github.com/ByteCraft0/NexusGrid/internal/security"
 	"github.com/ByteCraft0/NexusGrid/internal/worker"
 	"github.com/ByteCraft0/NexusGrid/internal/workloads"
 )
@@ -35,10 +36,18 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) int
 		controllerAddr string
 		workerID       string
 		slots          int
+		tlsCA          string
+		tlsCert        string
+		tlsKey         string
+		serverName     string
 	)
-	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Loopback controller gRPC address")
-	fs.StringVar(&workerID, "id", defaultID, "Unique worker identifier")
+	fs.StringVar(&controllerAddr, "controller", config.DefaultListenAddr, "Controller gRPC address")
+	fs.StringVar(&workerID, "id", defaultID, "Unique worker identifier (must match certificate identity in mTLS mode)")
 	fs.IntVar(&slots, "slots", 1, "Number of concurrent execution slots")
+	fs.StringVar(&tlsCA, "tls-ca", os.Getenv("NEXUSGRID_TLS_CA"), "Path to CA certificate bundle")
+	fs.StringVar(&tlsCert, "tls-cert", os.Getenv("NEXUSGRID_TLS_CERT"), "Path to worker TLS certificate")
+	fs.StringVar(&tlsKey, "tls-key", os.Getenv("NEXUSGRID_TLS_KEY"), "Path to worker TLS private key")
+	fs.StringVar(&serverName, "server-name", os.Getenv("NEXUSGRID_TLS_SERVER_NAME"), "Expected TLS server name for controller certificate verification")
 	fs.Usage = func() {
 		fmt.Fprintf(stdout, "NexusGrid worker %s\n", buildinfo.Version)
 		fmt.Fprintln(stdout, "Usage:")
@@ -73,6 +82,22 @@ func runWorker(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	cfg := worker.DefaultConfig(domain.WorkerID(workerID), int32(slots))
 	cfg.ControllerAddr = controllerAddr
 	cfg.SupportedWorkloads = reg.List()
+	cfg.TLS = security.TLSConfig{
+		CAFile:     tlsCA,
+		CertFile:   tlsCert,
+		KeyFile:    tlsKey,
+		ServerName: serverName,
+	}
+	if cfg.TLS.HasAnyPath() {
+		if err := cfg.TLS.ValidateComplete(); err != nil {
+			fmt.Fprintf(stderr, "worker: invalid TLS configuration: %v\n", err)
+			return 2
+		}
+		if _, _, err := security.LoadClientTLSConfig(cfg.TLS, security.RoleWorker, workerID); err != nil {
+			fmt.Fprintf(stderr, "worker: invalid worker TLS credentials: %v\n", err)
+			return 2
+		}
+	}
 
 	w, err := worker.New(cfg, reg)
 	if err != nil {

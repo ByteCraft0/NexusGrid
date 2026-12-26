@@ -248,14 +248,14 @@ func TestStoreLifecycleErrorAndEdgePaths(t *testing.T) {
 	}
 
 	// Ownership mismatch on RenewLease & ReportResult.
-	if _, err := st.RenewLease("other-w", s1.SessionID, c0.Task.ID, c0.Attempt.ID, time.Second, time.Second); !errors.Is(err, store.ErrWorkerNotFound) {
-		t.Fatalf("expected ErrWorkerNotFound on RenewLease wrong worker, got %v", err)
+	if _, err := st.RenewLease("other-w", s1.SessionID, c0.Task.ID, c0.Attempt.ID, time.Second, time.Second); !errors.Is(err, store.ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized on RenewLease wrong worker, got %v", err)
 	}
 	if _, err := st.ReportResult(store.ReportResultParams{
 		WorkerID: "other-w", SessionID: s1.SessionID, TaskID: c0.Task.ID, AttemptID: c0.Attempt.ID,
 		Result: workloads.CountPrimesResult{PrimeCount: 1},
-	}); !errors.Is(err, store.ErrAttemptNotActive) {
-		t.Fatalf("expected ErrAttemptNotActive on ReportResult ownership mismatch, got %v", err)
+	}); !errors.Is(err, store.ErrUnauthorized) {
+		t.Fatalf("expected ErrUnauthorized on ReportResult ownership mismatch, got %v", err)
 	}
 
 	// Non-retryable failure fails task & job and cancels task 1.

@@ -66,3 +66,14 @@ Workers must never communicate directly with other workers or access authoritati
 - **Single-Controller Authority & Fencing**: `PostgresStore` acquires a session-level PostgreSQL advisory lock on a dedicated connection (`controller_authority` lock key) and atomically increments `controller_authority.epoch`. Every authoritative mutating transaction verifies `epoch` via `SELECT epoch FROM controller_authority WHERE id = 1 FOR SHARE`, while a background monitor marks the store fenced if the lock-holding connection is lost.
 - **Durable IDs & Time**: Job, session, and attempt IDs are allocated from `id_sequences` in PostgreSQL. Lease, hard-deadline, and retry-readiness checks use `clock_timestamp()` after acquiring row locks (`FOR UPDATE` / `SKIP LOCKED`).
 - **Restart Recovery**: On startup, `PostgresStore.Recover` validates persisted invariants (failing safely with `ErrCorruptStoreState` on corruption), preserves completed tasks and accepted results, preserves unexpired active leases, expires overdue leases/sessions, and reconciles job progress before serving gRPC traffic.
+
+
+## Phase 05: Secure Multi-Machine Architecture
+
+Phase 05 introduces `internal/security` and central gRPC authorization (`internal/controller/auth.go`):
+
+- **Transport**: `mtls` mode enforces TLS 1.2+ with `tls.RequireAndVerifyClientCert`; `loopback` mode permits plaintext strictly on loopback addresses.
+- **Principal & RBAC**: Every RPC is authorized against `rpcRolePolicy` using verified X.509 `ClientAuth` EKU + `nexusgrid://<role>/<id>` URI SANs. Unknown RPCs and streams are denied by default.
+- **Store Ownership Boundaries**: `MemoryStore` and `PostgresStore` (migration `0003_security_ownership.up.sql`) enforce per-client job ownership (`owner_id`), `(owner_id, request_id)` idempotency scoping, and per-worker session/attempt binding (`ErrUnauthorized` -> `PermissionDenied`).
+
+See [Security Architecture](security.md) for details.

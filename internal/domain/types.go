@@ -30,6 +30,9 @@ type ClaimID string
 // WorkloadID identifies a registered, typed workload handler and version.
 type WorkloadID string
 
+// PrincipalID identifies an authenticated client or worker principal (e.g., "client:alice").
+type PrincipalID string
+
 // JobState represents the authoritative lifecycle state of a job.
 type JobState int
 

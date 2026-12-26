@@ -18,6 +18,8 @@ __pycache__/
 !.env.example
 *.pem
 *.key
+*.crt
+certs/
 
 # Testing
 coverage/

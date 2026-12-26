@@ -22,6 +22,7 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 		return nil, fmt.Errorf("%w: invalid lease_duration or attempt_deadline", store.ErrInvalidStoreInput)
 	}
 
+	principalID := normalizeWorkerPrincipal(params.PrincipalID)
 	reqWorkloads := normalizeWorkloads(params.SupportedWorkloads)
 	var outcome *store.ClaimTaskOutcome
 
@@ -31,22 +32,24 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 			return err
 		}
 
-		sess, now, err := validateActiveSessionTx(ctx, tx, params.WorkerID, params.SessionID, params.SessionTimeout, s)
+		sess, now, err := validateActiveSessionTx(ctx, tx, principalID, params.WorkerID, params.SessionID, params.SessionTimeout, s)
 		if err != nil {
 			return err
 		}
 
 		// Idempotent claim replay check.
-		var recWorkerID, recSessionID, recSlotID, recAttemptID string
+		var recPrincipalID, recWorkerID, recSessionID, recSlotID, recAttemptID string
 		var recWorkloads []string
 		err = tx.QueryRow(ctx, `
-			SELECT worker_id, session_id, slot_id, supported_workloads, attempt_id
+			SELECT principal_id, worker_id, session_id, slot_id, supported_workloads, attempt_id
 			FROM task_claim_requests
 			WHERE claim_id = $1
-		`, string(params.ClaimID)).Scan(&recWorkerID, &recSessionID, &recSlotID, &recWorkloads, &recAttemptID)
+		`, string(params.ClaimID)).Scan(&recPrincipalID, &recWorkerID, &recSessionID, &recSlotID, &recWorkloads, &recAttemptID)
 		if err == nil {
-			if domain.WorkerID(recWorkerID) != params.WorkerID ||
-				domain.SessionID(recSessionID) != params.SessionID ||
+			if domain.PrincipalID(recPrincipalID) != principalID || domain.WorkerID(recWorkerID) != params.WorkerID {
+				return fmt.Errorf("%w: claim_id %q belongs to another worker", store.ErrUnauthorized, params.ClaimID)
+			}
+			if domain.SessionID(recSessionID) != params.SessionID ||
 				domain.SlotID(recSlotID) != params.SlotID ||
 				!equalWorkloads(stringsToWorkloads(recWorkloads), reqWorkloads) {
 				return fmt.Errorf("%w: claim_id %q reused with conflicting parameters", store.ErrConflictingClaim, params.ClaimID)
@@ -120,8 +123,8 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 		// Re-check occupied_slots after any lazy slot expiration.
 		var occupiedSlots, totalSlots int32
 		if err := tx.QueryRow(ctx, `
-			SELECT occupied_slots, total_slots FROM worker_sessions WHERE worker_id = $1
-		`, string(params.WorkerID)).Scan(&occupiedSlots, &totalSlots); err != nil {
+			SELECT occupied_slots, total_slots FROM worker_sessions WHERE principal_id = $1 AND worker_id = $2
+		`, string(principalID), string(params.WorkerID)).Scan(&occupiedSlots, &totalSlots); err != nil {
 			return mapPGError(err)
 		}
 		if occupiedSlots >= totalSlots {
@@ -222,11 +225,11 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO attempts (
 				attempt_id, job_id, task_id, attempt_number,
-				worker_id, session_id, slot_id, claim_id,
+				principal_id, worker_id, session_id, slot_id, claim_id,
 				state, lease_expires_at, hard_deadline, created_at, updated_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'active', $9, $10, $11, $11)
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'active', $10, $11, $12, $12)
 		`, string(attemptID), selectedJobID, selectedTaskID, attemptNumber,
-			string(params.WorkerID), string(params.SessionID), string(params.SlotID), string(params.ClaimID),
+			string(principalID), string(params.WorkerID), string(params.SessionID), string(params.SlotID), string(params.ClaimID),
 			leaseExpiresAt, hardDeadline, now); err != nil {
 			return mapPGError(err)
 		}
@@ -239,16 +242,16 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 		}
 
 		if _, err := tx.Exec(ctx, `
-			UPDATE worker_sessions SET occupied_slots = occupied_slots + 1 WHERE worker_id = $1
-		`, string(params.WorkerID)); err != nil {
+			UPDATE worker_sessions SET occupied_slots = occupied_slots + 1 WHERE principal_id = $1 AND worker_id = $2
+		`, string(principalID), string(params.WorkerID)); err != nil {
 			return mapPGError(err)
 		}
 
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO task_claim_requests (
-				claim_id, worker_id, session_id, slot_id, supported_workloads, attempt_id, created_at
-			) VALUES ($1, $2, $3, $4, $5, $6, $7)
-		`, string(params.ClaimID), string(params.WorkerID), string(params.SessionID), string(params.SlotID),
+				claim_id, principal_id, worker_id, session_id, slot_id, supported_workloads, attempt_id, created_at
+			) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+		`, string(params.ClaimID), string(principalID), string(params.WorkerID), string(params.SessionID), string(params.SlotID),
 			workloadsToStrings(reqWorkloads), string(attemptID), now); err != nil {
 			return mapPGError(err)
 		}
@@ -266,6 +269,7 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 			JobID:          domain.JobID(selectedJobID),
 			TaskID:         domain.TaskID(selectedTaskID),
 			AttemptNumber:  attemptNumber,
+			PrincipalID:    principalID,
 			WorkerID:       params.WorkerID,
 			SessionID:      params.SessionID,
 			SlotID:         params.SlotID,
@@ -288,18 +292,24 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 	return outcome, nil
 }
 
-// RenewLease explicitly extends an active attempt's lease up to its hard execution deadline.
+// RenewLease explicitly extends an active attempt's lease up to its hard execution deadline in the default loopback principal scope.
 func (s *PostgresStore) RenewLease(workerID domain.WorkerID, sessionID domain.SessionID, taskID domain.TaskID, attemptID domain.AttemptID, leaseDuration, sessionTimeout time.Duration) (*domain.Attempt, error) {
+	return s.RenewLeaseForPrincipal(defaultWorkerPrincipalID, workerID, sessionID, taskID, attemptID, leaseDuration, sessionTimeout)
+}
+
+// RenewLeaseForPrincipal explicitly extends an active attempt's lease up to its hard execution deadline for the given principal.
+func (s *PostgresStore) RenewLeaseForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, taskID domain.TaskID, attemptID domain.AttemptID, leaseDuration, sessionTimeout time.Duration) (*domain.Attempt, error) {
 	if workerID == "" || sessionID == "" || taskID == "" || attemptID == "" {
 		return nil, fmt.Errorf("%w: worker_id, session_id, task_id, and attempt_id must not be empty", store.ErrInvalidStoreInput)
 	}
 	if leaseDuration <= 0 {
 		return nil, fmt.Errorf("%w: lease_duration must be positive", store.ErrInvalidStoreInput)
 	}
+	principalID = normalizeWorkerPrincipal(principalID)
 
 	var out *domain.Attempt
 	err := s.withAuthTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
-		if _, _, err := validateActiveSessionTx(ctx, tx, workerID, sessionID, sessionTimeout, s); err != nil {
+		if _, _, err := validateActiveSessionTx(ctx, tx, principalID, workerID, sessionID, sessionTimeout, s); err != nil {
 			return err
 		}
 
@@ -307,7 +317,10 @@ func (s *PostgresStore) RenewLease(workerID domain.WorkerID, sessionID domain.Se
 		if err != nil {
 			return err
 		}
-		if att.TaskID != taskID || att.WorkerID != workerID || att.SessionID != sessionID {
+		if att.PrincipalID != principalID || att.WorkerID != workerID {
+			return fmt.Errorf("%w: attempt %q belongs to another worker", store.ErrUnauthorized, attemptID)
+		}
+		if att.TaskID != taskID || att.SessionID != sessionID {
 			return fmt.Errorf("%w: attempt %q ownership mismatch", store.ErrAttemptNotActive, attemptID)
 		}
 		if att.State != domain.AttemptStateActive {
@@ -375,6 +388,7 @@ func (s *PostgresStore) ReportResult(params store.ReportResultParams) (bool, err
 		return false, fmt.Errorf("%w: exactly one of result or failure must be provided", store.ErrInvalidStoreInput)
 	}
 
+	principalID := normalizeWorkerPrincipal(params.PrincipalID)
 	var duplicate bool
 	err := s.withAuthTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := lockStorePolicyTx(ctx, tx, false); err != nil {
@@ -384,7 +398,10 @@ func (s *PostgresStore) ReportResult(params store.ReportResultParams) (bool, err
 		if err != nil {
 			return err
 		}
-		if att.TaskID != params.TaskID || att.WorkerID != params.WorkerID || att.SessionID != params.SessionID {
+		if att.PrincipalID != principalID || att.WorkerID != params.WorkerID {
+			return fmt.Errorf("%w: attempt %q belongs to another worker", store.ErrUnauthorized, params.AttemptID)
+		}
+		if att.TaskID != params.TaskID || att.SessionID != params.SessionID {
 			return fmt.Errorf("%w: attempt %q ownership mismatch", store.ErrAttemptNotActive, params.AttemptID)
 		}
 
@@ -652,7 +669,7 @@ func (s *PostgresStore) GetAttempt(attemptID domain.AttemptID) (*domain.Attempt,
 			return mapPGError(err)
 		}
 		row := tx.QueryRow(ctx, `
-			SELECT attempt_id, job_id, task_id, attempt_number, worker_id, session_id, slot_id, claim_id,
+			SELECT attempt_id, job_id, task_id, attempt_number, principal_id, worker_id, session_id, slot_id, claim_id,
 			       state, lease_expires_at, hard_deadline, created_at, updated_at, completed_at,
 			       result_json, failure_code, failure_message, failure_retryable,
 			       reported_failure_code, reported_failure_message, reported_failure_retryable
@@ -688,7 +705,7 @@ func getAttemptForUpdateTx(ctx context.Context, tx pgx.Tx, attemptID domain.Atte
 		return nil, mapPGError(err)
 	}
 	row := tx.QueryRow(ctx, `
-		SELECT attempt_id, job_id, task_id, attempt_number, worker_id, session_id, slot_id, claim_id,
+		SELECT attempt_id, job_id, task_id, attempt_number, principal_id, worker_id, session_id, slot_id, claim_id,
 		       state, lease_expires_at, hard_deadline, created_at, updated_at, completed_at,
 		       result_json, failure_code, failure_message, failure_retryable,
 		       reported_failure_code, reported_failure_message, reported_failure_retryable

@@ -72,6 +72,7 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 		return nil, false, fmt.Errorf("%w: supported_workloads must not be empty", store.ErrInvalidStoreInput)
 	}
 
+	principalID := normalizeWorkerPrincipal(params.PrincipalID)
 	workloadsCopy := normalizeWorkloads(params.SupportedWorkloads)
 	workloadsStr := workloadsToStrings(workloadsCopy)
 
@@ -92,15 +93,15 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 			err := tx.QueryRow(ctx, `
 				SELECT worker_id, session_id, supported_workloads, total_slots
 				FROM worker_registration_requests
-				WHERE registration_id = $1
-			`, string(params.RegistrationID)).Scan(&recWorkerID, &recSessionID, &recWorkloads, &recSlots)
+				WHERE principal_id = $1 AND registration_id = $2
+			`, string(principalID), string(params.RegistrationID)).Scan(&recWorkerID, &recSessionID, &recWorkloads, &recSlots)
 			if err == nil {
 				if domain.WorkerID(recWorkerID) != params.WorkerID ||
 					recSlots != params.TotalSlots ||
 					!equalWorkloads(stringsToWorkloads(recWorkloads), workloadsCopy) {
 					return fmt.Errorf("%w: registration_id %q reused with conflicting parameters", store.ErrConflictingRegistration, params.RegistrationID)
 				}
-				cur, err := getWorkerSessionTx(ctx, tx, params.WorkerID)
+				cur, err := getWorkerSessionTx(ctx, tx, principalID, params.WorkerID)
 				if err == nil && string(cur.SessionID) == recSessionID && cur.Status == domain.SessionStatusActive {
 					out = cur
 					deduplicated = true
@@ -122,9 +123,9 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 		err := tx.QueryRow(ctx, `
 			SELECT session_id, status
 			FROM worker_sessions
-			WHERE worker_id = $1
+			WHERE principal_id = $1 AND worker_id = $2
 			FOR UPDATE
-		`, string(params.WorkerID)).Scan(&oldSessionID, &oldStatusStr)
+		`, string(principalID), string(params.WorkerID)).Scan(&oldSessionID, &oldStatusStr)
 		if err != nil {
 			if err == pgx.ErrNoRows {
 				exists = false
@@ -156,11 +157,11 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 				excess := regCount - maxRecs + 1
 				if _, err := tx.Exec(ctx, `
 					DELETE FROM worker_registration_requests
-					WHERE registration_id IN (
-						SELECT r.registration_id
+					WHERE (principal_id, registration_id) IN (
+						SELECT r.principal_id, r.registration_id
 						FROM worker_registration_requests r
 						LEFT JOIN worker_sessions w
-						  ON w.worker_id = r.worker_id AND w.session_id = r.session_id AND w.status = 'active'
+						  ON w.principal_id = r.principal_id AND w.worker_id = r.worker_id AND w.session_id = r.session_id AND w.status = 'active'
 						WHERE w.worker_id IS NULL
 						ORDER BY r.created_at ASC, r.registration_id ASC
 						LIMIT $1
@@ -199,10 +200,10 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO worker_sessions (
-				worker_id, session_id, supported_workloads, total_slots,
+				principal_id, worker_id, session_id, supported_workloads, total_slots,
 				occupied_slots, status, registered_at, last_heartbeat_at
-			) VALUES ($1, $2, $3, $4, 0, 'active', $5, $5)
-			ON CONFLICT (worker_id) DO UPDATE SET
+			) VALUES ($1, $2, $3, $4, $5, 0, 'active', $6, $6)
+			ON CONFLICT (principal_id, worker_id) DO UPDATE SET
 				session_id = EXCLUDED.session_id,
 				supported_workloads = EXCLUDED.supported_workloads,
 				total_slots = EXCLUDED.total_slots,
@@ -210,21 +211,22 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 				status = 'active',
 				registered_at = EXCLUDED.registered_at,
 				last_heartbeat_at = EXCLUDED.last_heartbeat_at
-		`, string(params.WorkerID), string(sessionID), workloadsStr, params.TotalSlots, now); err != nil {
+		`, string(principalID), string(params.WorkerID), string(sessionID), workloadsStr, params.TotalSlots, now); err != nil {
 			return mapPGError(err)
 		}
 
 		if params.RegistrationID != "" {
 			if _, err := tx.Exec(ctx, `
 				INSERT INTO worker_registration_requests (
-					registration_id, worker_id, session_id, supported_workloads, total_slots, created_at
-				) VALUES ($1, $2, $3, $4, $5, $6)
-			`, string(params.RegistrationID), string(params.WorkerID), string(sessionID), workloadsStr, params.TotalSlots, now); err != nil {
+					principal_id, registration_id, worker_id, session_id, supported_workloads, total_slots, created_at
+				) VALUES ($1, $2, $3, $4, $5, $6, $7)
+			`, string(principalID), string(params.RegistrationID), string(params.WorkerID), string(sessionID), workloadsStr, params.TotalSlots, now); err != nil {
 				return mapPGError(err)
 			}
 		}
 
 		out = &domain.WorkerSession{
+			PrincipalID:        principalID,
 			WorkerID:           params.WorkerID,
 			SessionID:          sessionID,
 			SupportedWorkloads: workloadsCopy,
@@ -243,11 +245,17 @@ func (s *PostgresStore) RegisterWorker(params store.RegisterWorkerParams) (*doma
 	return out, deduplicated, nil
 }
 
-// GetWorkerSession returns a copy of a registered worker's current session.
+// GetWorkerSession returns a copy of a registered worker's current session in the default loopback principal scope.
 func (s *PostgresStore) GetWorkerSession(workerID domain.WorkerID) (*domain.WorkerSession, error) {
+	return s.GetWorkerSessionForPrincipal(defaultWorkerPrincipalID, workerID)
+}
+
+// GetWorkerSessionForPrincipal returns a copy of a registered worker's current session for the given principal.
+func (s *PostgresStore) GetWorkerSessionForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID) (*domain.WorkerSession, error) {
+	principalID = normalizeWorkerPrincipal(principalID)
 	var out *domain.WorkerSession
 	err := s.withReadTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
-		sess, err := getWorkerSessionTx(ctx, tx, workerID)
+		sess, err := getWorkerSessionTx(ctx, tx, principalID, workerID)
 		if err != nil {
 			return err
 		}
@@ -257,7 +265,7 @@ func (s *PostgresStore) GetWorkerSession(workerID domain.WorkerID) (*domain.Work
 	return out, err
 }
 
-func getWorkerSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.WorkerID) (*domain.WorkerSession, error) {
+func getWorkerSessionTx(ctx context.Context, tx pgx.Tx, principalID domain.PrincipalID, workerID domain.WorkerID) (*domain.WorkerSession, error) {
 	var sessionID, statusStr string
 	var workloadsStr []string
 	var totalSlots, occupiedSlots int32
@@ -266,8 +274,8 @@ func getWorkerSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.WorkerID
 	err := tx.QueryRow(ctx, `
 		SELECT session_id, supported_workloads, total_slots, occupied_slots, status, registered_at, last_heartbeat_at
 		FROM worker_sessions
-		WHERE worker_id = $1
-	`, string(workerID)).Scan(&sessionID, &workloadsStr, &totalSlots, &occupiedSlots, &statusStr, &registeredAt, &lastHB)
+		WHERE principal_id = $1 AND worker_id = $2
+	`, string(principalID), string(workerID)).Scan(&sessionID, &workloadsStr, &totalSlots, &occupiedSlots, &statusStr, &registeredAt, &lastHB)
 	if err != nil {
 		if err == pgx.ErrNoRows {
 			return nil, fmt.Errorf("%w: %q", store.ErrWorkerNotFound, workerID)
@@ -279,6 +287,7 @@ func getWorkerSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.WorkerID
 		return nil, err
 	}
 	return &domain.WorkerSession{
+		PrincipalID:        principalID,
 		WorkerID:           workerID,
 		SessionID:          domain.SessionID(sessionID),
 		SupportedWorkloads: stringsToWorkloads(workloadsStr),
@@ -290,21 +299,27 @@ func getWorkerSessionTx(ctx context.Context, tx pgx.Tx, workerID domain.WorkerID
 	}, nil
 }
 
-// Heartbeat updates worker liveness without renewing any task leases.
+// Heartbeat updates worker liveness without renewing any task leases in the default loopback principal scope.
 func (s *PostgresStore) Heartbeat(workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (time.Time, error) {
+	return s.HeartbeatForPrincipal(defaultWorkerPrincipalID, workerID, sessionID, sessionTimeout)
+}
+
+// HeartbeatForPrincipal updates worker liveness without renewing any task leases for the given principal.
+func (s *PostgresStore) HeartbeatForPrincipal(principalID domain.PrincipalID, workerID domain.WorkerID, sessionID domain.SessionID, sessionTimeout time.Duration) (time.Time, error) {
 	if workerID == "" || sessionID == "" {
 		return time.Time{}, fmt.Errorf("%w: worker_id and session_id must not be empty", store.ErrInvalidStoreInput)
 	}
+	principalID = normalizeWorkerPrincipal(principalID)
 
 	var serverTime time.Time
 	err := s.withAuthTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
-		_, now, err := validateActiveSessionTx(ctx, tx, workerID, sessionID, sessionTimeout, s)
+		_, now, err := validateActiveSessionTx(ctx, tx, principalID, workerID, sessionID, sessionTimeout, s)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, `
-			UPDATE worker_sessions SET last_heartbeat_at = $2 WHERE worker_id = $1
-		`, string(workerID), now); err != nil {
+			UPDATE worker_sessions SET last_heartbeat_at = $3 WHERE principal_id = $1 AND worker_id = $2
+		`, string(principalID), string(workerID), now); err != nil {
 			return mapPGError(err)
 		}
 		serverTime = now
@@ -407,29 +422,30 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 	if sessionTimeout > 0 {
 		cutoff := now.Add(-sessionTimeout)
 		sRows, err := tx.Query(ctx, `
-			SELECT worker_id, session_id, last_heartbeat_at
+			SELECT principal_id, worker_id, session_id, last_heartbeat_at
 			FROM worker_sessions
 			WHERE status = 'active' AND last_heartbeat_at < $1
-			ORDER BY worker_id ASC
+			ORDER BY principal_id ASC, worker_id ASC
 			FOR UPDATE
 		`, cutoff)
 		if err != nil {
 			return expiredAttempts, 0, mapPGError(err)
 		}
 		type sessTarget struct {
+			principalID     string
 			workerID        string
 			sessionID       domain.SessionID
 			lastHeartbeatAt time.Time
 		}
 		var sessTargets []sessTarget
 		for sRows.Next() {
-			var wid, sid string
+			var pid, wid, sid string
 			var hb time.Time
-			if err := sRows.Scan(&wid, &sid, &hb); err != nil {
+			if err := sRows.Scan(&pid, &wid, &sid, &hb); err != nil {
 				sRows.Close()
 				return expiredAttempts, expiredSessions, mapPGError(err)
 			}
-			sessTargets = append(sessTargets, sessTarget{workerID: wid, sessionID: domain.SessionID(sid), lastHeartbeatAt: hb.UTC()})
+			sessTargets = append(sessTargets, sessTarget{principalID: pid, workerID: wid, sessionID: domain.SessionID(sid), lastHeartbeatAt: hb.UTC()})
 		}
 		if err := sRows.Err(); err != nil {
 			sRows.Close()
@@ -448,7 +464,7 @@ func (s *PostgresStore) expireLeasesAndSessionsTx(ctx context.Context, tx pgx.Tx
 			if now.Sub(st.lastHeartbeatAt) <= sessionTimeout {
 				continue
 			}
-			if _, err := tx.Exec(ctx, `UPDATE worker_sessions SET status = 'inactive' WHERE worker_id = $1`, st.workerID); err != nil {
+			if _, err := tx.Exec(ctx, `UPDATE worker_sessions SET status = 'inactive' WHERE principal_id = $1 AND worker_id = $2`, st.principalID, st.workerID); err != nil {
 				return expiredAttempts, expiredSessions, mapPGError(err)
 			}
 			expiredSessions++
