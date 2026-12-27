@@ -11,7 +11,7 @@ The Python SDK under `sdk/python/` provides a typed, context-managed gRPC client
 ```bash
 cd sdk/python
 python -m build
-pip install dist/nexusgrid_sdk-0.6.0-py3-none-any.whl
+pip install dist/nexusgrid_sdk-1.0.0-py3-none-any.whl
 ```
 
 ## Public API Summary

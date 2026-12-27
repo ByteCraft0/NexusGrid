@@ -54,8 +54,9 @@ export const NexusGridLogo: React.FC<LogoProps> = ({
         width: size + 4,
         height: size + 4,
         border: '1px solid var(--border-primary)',
-        borderRadius: '4px',
-        backgroundColor: 'var(--bg-surface)',
+        borderRadius: 'var(--radius-md)',
+        backgroundColor: 'var(--bg-elevated)',
+        boxShadow: 'var(--shadow-sm)',
       }}
     >
       <NexusGridMark size={size - 4} />

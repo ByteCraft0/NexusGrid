@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
-import { api, clearCsrfToken, setCsrfToken } from '../api/client';
+import { api, clearCsrfToken, onUnauthorized, setCsrfToken } from '../api/client';
 import { AuthContext } from './authHooks';
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
@@ -8,6 +8,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [authenticated, setAuthenticated] = useState(false);
   const [expiresAt, setExpiresAt] = useState<string | null>(null);
+
+  const invalidateLocalAuth = useCallback(() => {
+    clearCsrfToken();
+    setAuthenticated(false);
+    setExpiresAt(null);
+    queryClient.clear();
+  }, [queryClient]);
 
   const refreshSession = useCallback(async () => {
     try {
@@ -17,10 +24,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         setAuthenticated(true);
         setExpiresAt(status.expiresAt ?? null);
       } else {
-        clearCsrfToken();
-        setAuthenticated(false);
-        setExpiresAt(null);
-        queryClient.clear();
+        invalidateLocalAuth();
       }
     } catch {
       clearCsrfToken();
@@ -29,7 +33,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } finally {
       setLoading(false);
     }
-  }, [queryClient]);
+  }, [invalidateLocalAuth]);
+
+  useEffect(() => {
+    onUnauthorized(invalidateLocalAuth);
+    return () => onUnauthorized(null);
+  }, [invalidateLocalAuth]);
 
   useEffect(() => {
     void refreshSession();
