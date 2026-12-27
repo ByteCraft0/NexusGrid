@@ -3,8 +3,11 @@ package controller
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net"
+	"time"
 
+	"github.com/ByteCraft0/NexusGrid/internal/observability"
 	"github.com/ByteCraft0/NexusGrid/internal/security"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -41,8 +44,22 @@ func roleAllowed(role security.Role, allowed []security.Role) bool {
 	return false
 }
 
-func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}) grpc.UnaryServerInterceptor {
-	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}, metrics *observability.Metrics, logger *slog.Logger) grpc.UnaryServerInterceptor {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (resp any, err error) {
+		start := time.Now()
+		defer func() {
+			if metrics != nil {
+				code := codes.OK
+				if err != nil {
+					code = status.Code(err)
+				}
+				metrics.ObserveRPC(info.FullMethod, code.String(), time.Since(start))
+			}
+		}()
+
 		if sem != nil {
 			select {
 			case sem <- struct{}{}:
@@ -54,16 +71,19 @@ func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}) grp
 
 		allowedRoles, known := rpcRolePolicy[info.FullMethod]
 		if !known {
+			logger.Warn("rejected unknown RPC method", "rpc_method", info.FullMethod)
 			return nil, status.Errorf(codes.PermissionDenied, "unknown or unauthorized RPC method %q", info.FullMethod)
 		}
 
 		switch mode {
 		case security.SecurityModeMTLS:
-			principal, err := security.ExtractPrincipalFromPeer(ctx)
-			if err != nil {
-				return nil, status.Error(codes.Unauthenticated, err.Error())
+			principal, authErr := security.ExtractPrincipalFromPeer(ctx)
+			if authErr != nil {
+				logger.Warn("mTLS authentication failed", "rpc_method", info.FullMethod, "error", authErr.Error())
+				return nil, status.Error(codes.Unauthenticated, authErr.Error())
 			}
 			if !roleAllowed(principal.Role, allowedRoles) {
+				logger.Warn("mTLS authorization denied", "rpc_method", info.FullMethod, "principal", principal.Subject, "role", string(principal.Role))
 				return nil, status.Errorf(codes.PermissionDenied, "principal role %q is not authorized for %s", principal.Role, info.FullMethod)
 			}
 			ctx = security.WithPrincipal(ctx, principal)
@@ -72,6 +92,7 @@ func makeAuthUnaryInterceptor(mode security.SecurityMode, sem chan struct{}) grp
 		case security.SecurityModeLoopback:
 			if p, ok := peer.FromContext(ctx); ok && p != nil && p.Addr != nil {
 				if tcpAddr, ok := p.Addr.(*net.TCPAddr); ok && tcpAddr.IP != nil && !tcpAddr.IP.IsLoopback() {
+					logger.Warn("loopback RPC rejected from non-loopback peer", "rpc_method", info.FullMethod)
 					return nil, status.Error(codes.PermissionDenied, "plaintext RPC rejected from non-loopback peer")
 				}
 			}

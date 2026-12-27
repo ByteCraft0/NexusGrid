@@ -1,0 +1,87 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: nexusgrid_test
+          POSTGRES_PASSWORD: nexusgrid_ci_test_password
+          POSTGRES_DB: nexusgrid_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U nexusgrid_test -d nexusgrid_test"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+
+      - name: Verify backend (with PostgreSQL & race detector)
+        env:
+          NEXUSGRID_TEST_DATABASE_URL: postgres://nexusgrid_test:nexusgrid_ci_test_password@127.0.0.1:5432/nexusgrid_test?sslmode=disable
+        run: bash scripts/verify-backend.sh --require-postgres --race
+
+      - name: Build and verify frontend
+        working-directory: web
+        run: |
+          npm ci
+          npm run typecheck
+          npm run lint
+          npm test
+          npm run build
+
+      - name: Test and build Python SDK
+        working-directory: sdk/python
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install grpcio protobuf pytest build setuptools wheel
+          python -m pip install -e . --no-build-isolation --no-deps
+          pytest -v
+          python -m build --no-isolation
+
+      - name: Build cross-platform release archives
+        run: bash scripts/build-release.sh "${GITHUB_REF_NAME}" "dist/release-${GITHUB_REF_NAME}"
+
+      - name: Verify release checksums
+        working-directory: dist/release-${GITHUB_REF_NAME}
+        run: sha256sum -c SHA256SUMS.txt
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: nexusgrid-${{ github.ref_name }}
+          path: |
+            dist/release-${{ github.ref_name }}/*
+            sdk/python/dist/*

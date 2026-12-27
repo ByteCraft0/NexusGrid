@@ -13,6 +13,7 @@ import (
 	nexusv1 "github.com/ByteCraft0/NexusGrid/api/nexus/v1"
 	"github.com/ByteCraft0/NexusGrid/internal/config"
 	"github.com/ByteCraft0/NexusGrid/internal/domain"
+	"github.com/ByteCraft0/NexusGrid/internal/observability"
 	"github.com/ByteCraft0/NexusGrid/internal/security"
 	"github.com/ByteCraft0/NexusGrid/internal/store"
 	"github.com/ByteCraft0/NexusGrid/internal/store/postgres"
@@ -39,6 +40,8 @@ type Server struct {
 	workloads *workloads.Registry
 	registry  *WorkerRegistry
 	scheduler *Scheduler
+	metrics   *observability.Metrics
+	logger    *slog.Logger
 
 	grpcServer *grpc.Server
 	jobSeq     atomic.Uint64
@@ -86,6 +89,8 @@ func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *work
 	if cfg.MaxConcurrentRequests > 0 {
 		sem = make(chan struct{}, cfg.MaxConcurrentRequests)
 	}
+	metrics := observability.NewMetrics()
+	logger := slog.Default()
 
 	serverOpts := []grpc.ServerOption{
 		grpc.MaxRecvMsgSize(cfg.MaxMessageSize),
@@ -100,7 +105,7 @@ func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *work
 			MinTime:             5 * time.Second,
 			PermitWithoutStream: true,
 		}),
-		grpc.UnaryInterceptor(makeAuthUnaryInterceptor(mode, sem)),
+		grpc.UnaryInterceptor(makeAuthUnaryInterceptor(mode, sem, metrics, logger)),
 		grpc.StreamInterceptor(rejectAllStreamsInterceptor),
 		grpc.UnknownServiceHandler(func(_ any, _ grpc.ServerStream) error {
 			return status.Error(codes.PermissionDenied, "unknown or unauthorized RPC service")
@@ -122,6 +127,8 @@ func NewServer(cfg config.ControllerConfig, st store.DistributedStore, reg *work
 		workloads:  reg,
 		registry:   workerReg,
 		scheduler:  sched,
+		metrics:    metrics,
+		logger:     logger,
 		grpcServer: grpcSrv,
 		stopCh:     make(chan struct{}),
 	}
@@ -262,6 +269,30 @@ func (s *Server) StartWithListener(lis net.Listener) error {
 		defer s.wg.Done()
 		_ = s.grpcServer.Serve(lis)
 	}()
+	s.logger.Info("controller started",
+		"listen_addr", lis.Addr().String(),
+		"store_backend", s.cfg.StoreBackend,
+		"security_mode", string(s.cfg.EffectiveSecurityMode()),
+	)
+	return nil
+}
+
+// Metrics returns the controller's bounded observability metrics registry.
+func (s *Server) Metrics() *observability.Metrics {
+	return s.metrics
+}
+
+// Ready reports whether the controller is actively serving and its backing store is healthy.
+func (s *Server) Ready(ctx context.Context) error {
+	s.mu.Lock()
+	serving := s.serving
+	s.mu.Unlock()
+	if !serving {
+		return errors.New("controller not serving")
+	}
+	if rc, ok := s.store.(interface{ Ready(context.Context) error }); ok {
+		return rc.Ready(ctx)
+	}
 	return nil
 }
 
@@ -302,6 +333,7 @@ func (s *Server) Shutdown(ctx context.Context) error {
 			err = closeErr
 		}
 	}
+	s.logger.Info("controller stopped")
 	return err
 }
 
@@ -324,13 +356,29 @@ func (s *Server) runSweeper() {
 		case <-s.stopCh:
 			return
 		case <-ticker.C:
-			expiredAttempts, expiredSessions := s.store.ExpireLeasesAndSessions(s.cfg.SessionTimeout)
+			var expiredAttempts, expiredSessions, failedJobs int
+			if outcomeStore, ok := s.store.(interface {
+				ExpireLeasesAndSessionsWithOutcomes(time.Duration) (int, int, int)
+			}); ok {
+				expiredAttempts, expiredSessions, failedJobs = outcomeStore.ExpireLeasesAndSessionsWithOutcomes(s.cfg.SessionTimeout)
+			} else {
+				expiredAttempts, expiredSessions = s.store.ExpireLeasesAndSessions(s.cfg.SessionTimeout)
+			}
 			if expiredAttempts > 0 || expiredSessions > 0 {
-				slog.Default().Info("controller sweeper processed expirations",
+				s.metrics.AddLeaseExpirations(int64(expiredAttempts))
+				s.logger.Info("controller sweeper processed expirations",
 					"expired_attempts", expiredAttempts,
 					"expired_sessions", expiredSessions,
 				)
 			}
+			for i := 0; i < failedJobs; i++ {
+				s.metrics.IncJobOutcome(string(store.JobOutcomeFailed))
+			}
+			sumCtx, cancel := context.WithTimeout(context.Background(), time.Second)
+			if summary, err := s.store.GetClusterSummary(sumCtx, s.cfg.SessionTimeout); err == nil {
+				s.metrics.SetWorkerCapacity(int64(summary.ActiveWorkers), int64(summary.TotalSlots), int64(summary.OccupiedSlots))
+			}
+			cancel()
 		}
 	}
 }
@@ -342,13 +390,25 @@ func (s *Server) nextJobID() (domain.JobID, error) {
 	return domain.JobID(fmt.Sprintf("job-%06d", s.jobSeq.Add(1))), nil
 }
 
-func mapStoreRPCError(err error) error {
+func (s *Server) mapStoreRPCError(err error) error {
 	switch {
 	case errors.Is(err, store.ErrUnauthorized):
 		return status.Error(codes.PermissionDenied, err.Error())
 	case errors.Is(err, store.ErrDatabaseUnavailable):
+		if s.metrics != nil {
+			s.metrics.IncDBError()
+		}
+		if s.logger != nil {
+			s.logger.Error("database unavailable", "error", err.Error())
+		}
 		return status.Error(codes.Unavailable, err.Error())
 	case errors.Is(err, store.ErrControllerFenced):
+		if s.metrics != nil {
+			s.metrics.IncDBError()
+		}
+		if s.logger != nil {
+			s.logger.Error("controller authority fenced", "error", err.Error())
+		}
 		return status.Error(codes.FailedPrecondition, err.Error())
 	default:
 		return status.Error(codes.Internal, err.Error())
@@ -406,7 +466,7 @@ func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (
 
 	jobID, err := s.nextJobID()
 	if err != nil {
-		return nil, mapStoreRPCError(err)
+		return nil, s.mapStoreRPCError(err)
 	}
 	partitioned, err := handler.Partition(jobID, spec)
 	if err != nil {
@@ -453,8 +513,17 @@ func (s *Server) SubmitJob(ctx context.Context, req *nexusv1.SubmitJobRequest) (
 		case errors.Is(err, store.ErrResourceLimitExceeded):
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		default:
-			return nil, mapStoreRPCError(err)
+			return nil, s.mapStoreRPCError(err)
 		}
+	}
+
+	if !deduplicated {
+		s.metrics.IncJobSubmitted()
+		s.logger.Info("job submitted",
+			"job_id", string(storedJob.ID),
+			"workload", string(storedJob.Workload),
+			"task_count", len(tasks),
+		)
 	}
 
 	return &nexusv1.SubmitJobResponse{
@@ -491,7 +560,7 @@ func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexus
 			if errors.Is(err, store.ErrJobNotFound) {
 				return nil, status.Error(codes.NotFound, err.Error())
 			}
-			return nil, mapStoreRPCError(err)
+			return nil, s.mapStoreRPCError(err)
 		}
 		resp, err := toProtoGetJobResponse(job, nil, nil)
 		if err != nil {
@@ -514,7 +583,7 @@ func (s *Server) GetJob(ctx context.Context, req *nexusv1.GetJobRequest) (*nexus
 		if errors.Is(err, store.ErrJobNotFound) {
 			return nil, status.Error(codes.NotFound, err.Error())
 		}
-		return nil, mapStoreRPCError(err)
+		return nil, s.mapStoreRPCError(err)
 	}
 	resp, err := toProtoGetJobResponse(job, tasks, atts)
 	if err != nil {
@@ -552,7 +621,18 @@ func (s *Server) CancelJob(ctx context.Context, req *nexusv1.CancelJobRequest) (
 	if req == nil || req.GetJobId() == "" {
 		return nil, status.Error(codes.InvalidArgument, "job_id must not be empty")
 	}
-	job, err := s.store.CancelJobForOwner(domain.JobID(req.GetJobId()), domain.PrincipalID(principal.Subject), req.GetReason())
+	var (
+		job          *domain.Job
+		transitioned bool
+	)
+	if outcomeStore, ok := s.store.(interface {
+		CancelJobForOwnerWithOutcome(domain.JobID, domain.PrincipalID, string) (*domain.Job, bool, error)
+	}); ok {
+		job, transitioned, err = outcomeStore.CancelJobForOwnerWithOutcome(domain.JobID(req.GetJobId()), domain.PrincipalID(principal.Subject), req.GetReason())
+	} else {
+		job, err = s.store.CancelJobForOwner(domain.JobID(req.GetJobId()), domain.PrincipalID(principal.Subject), req.GetReason())
+		transitioned = err == nil
+	}
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrJobNotFound):
@@ -560,12 +640,16 @@ func (s *Server) CancelJob(ctx context.Context, req *nexusv1.CancelJobRequest) (
 		case errors.Is(err, domain.ErrInvalidStateTransition):
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		default:
-			return nil, mapStoreRPCError(err)
+			return nil, s.mapStoreRPCError(err)
 		}
 	}
 	cancelledAt := job.UpdatedAt
 	if job.CompletedAt != nil {
 		cancelledAt = *job.CompletedAt
+	}
+	if transitioned {
+		s.metrics.IncJobOutcome(string(store.JobOutcomeCancelled))
+		s.logger.Info("job cancelled", "job_id", string(job.ID))
 	}
 	return &nexusv1.CancelJobResponse{
 		JobId:       string(job.ID),
@@ -604,8 +688,16 @@ func (s *Server) RegisterWorker(ctx context.Context, req *nexusv1.RegisterWorker
 		case errors.Is(err, store.ErrResourceLimitExceeded):
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		default:
-			return nil, mapStoreRPCError(err)
+			return nil, s.mapStoreRPCError(err)
 		}
+	}
+
+	if !deduplicated {
+		s.logger.Info("worker registered",
+			"worker_id", string(sess.WorkerID),
+			"session_id", string(sess.SessionID),
+			"slots", req.GetAvailableSlots(),
+		)
 	}
 
 	return &nexusv1.RegisterWorkerResponse{
@@ -639,7 +731,7 @@ func (s *Server) Heartbeat(ctx context.Context, req *nexusv1.HeartbeatRequest) (
 		case errors.Is(err, store.ErrSessionInactive):
 			return nil, status.Error(codes.FailedPrecondition, err.Error())
 		default:
-			return nil, mapStoreRPCError(err)
+			return nil, s.mapStoreRPCError(err)
 		}
 	}
 
@@ -687,7 +779,7 @@ func (s *Server) ClaimTask(ctx context.Context, req *nexusv1.ClaimTaskRequest) (
 		case errors.Is(err, store.ErrResourceLimitExceeded):
 			return nil, status.Error(codes.ResourceExhausted, err.Error())
 		default:
-			return nil, mapStoreRPCError(err)
+			return nil, s.mapStoreRPCError(err)
 		}
 	}
 
@@ -706,6 +798,15 @@ func (s *Server) ClaimTask(ctx context.Context, req *nexusv1.ClaimTaskRequest) (
 	if err != nil {
 		return nil, status.Error(codes.Internal, err.Error())
 	}
+	s.metrics.IncTaskClaim()
+	s.logger.Debug("task claimed",
+		"job_id", string(outcome.Task.JobID),
+		"task_id", string(outcome.Task.ID),
+		"attempt_id", string(outcome.Attempt.ID),
+		"worker_id", req.GetWorkerId(),
+		"session_id", req.GetSessionId(),
+		"workload", string(outcome.Task.Workload),
+	)
 	return &nexusv1.ClaimTaskResponse{
 		Outcome: &nexusv1.ClaimTaskResponse_Assignment{
 			Assignment: assignment,
@@ -792,7 +893,11 @@ func (s *Server) ReportResult(ctx context.Context, req *nexusv1.ReportResultRequ
 		return nil, status.Error(codes.Internal, err.Error())
 	}
 
-	dup, err := s.store.ReportResult(store.ReportResultParams{
+	var (
+		dup     bool
+		outcome store.JobOutcomeTransition
+	)
+	params := store.ReportResultParams{
 		PrincipalID:    domain.PrincipalID(principal.Subject),
 		WorkerID:       domain.WorkerID(req.GetWorkerId()),
 		SessionID:      domain.SessionID(req.GetSessionId()),
@@ -802,8 +907,18 @@ func (s *Server) ReportResult(ctx context.Context, req *nexusv1.ReportResultRequ
 		Failure:        taskFailure,
 		ValidateResult: handler.ValidateResult,
 		Aggregate:      handler.Aggregate,
-	})
+	}
+	if outcomeStore, ok := s.store.(interface {
+		ReportResultWithOutcome(store.ReportResultParams) (bool, store.JobOutcomeTransition, error)
+	}); ok {
+		dup, outcome, err = outcomeStore.ReportResultWithOutcome(params)
+	} else {
+		dup, err = s.store.ReportResult(params)
+	}
 	if err != nil {
+		if outcome != store.JobOutcomeNone {
+			s.metrics.IncJobOutcome(string(outcome))
+		}
 		if errors.Is(err, store.ErrUnauthorized) {
 			return nil, status.Error(codes.PermissionDenied, err.Error())
 		}
@@ -811,6 +926,24 @@ func (s *Server) ReportResult(ctx context.Context, req *nexusv1.ReportResultRequ
 			Accepted:        false,
 			RejectionReason: err.Error(),
 		}, nil
+	}
+
+	if !dup {
+		succeeded := taskFailure == nil
+		s.metrics.IncTaskCompletion(succeeded)
+		if !succeeded {
+			s.logger.Warn("task attempt failed",
+				"task_id", req.GetTaskId(),
+				"attempt_id", req.GetAttemptId(),
+				"worker_id", req.GetWorkerId(),
+				"session_id", req.GetSessionId(),
+				"failure_reason", taskFailure.Code.String(),
+				"retryable", taskFailure.Retryable,
+			)
+		}
+	}
+	if outcome != store.JobOutcomeNone {
+		s.metrics.IncJobOutcome(string(outcome))
 	}
 
 	return &nexusv1.ReportResultResponse{

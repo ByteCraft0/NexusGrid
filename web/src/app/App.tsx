@@ -4,17 +4,33 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { LayoutGroup } from 'motion/react';
 import { ThemeProvider } from './ThemeContext';
 import { AuthProvider } from './AuthContext';
+import { NavigationLoadingProvider } from './NavigationLoadingContext';
 import { ToastProvider } from '../components/Overlay';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { LandingPage } from '../pages/LandingPage';
-import { OverviewPage } from '../pages/OverviewPage';
-import { JobsPage } from '../pages/JobsPage';
-import { JobDetailsPage } from '../pages/JobDetailsPage';
-import { WorkersPage } from '../pages/WorkersPage';
-import { TopologyPage } from '../pages/TopologyPage';
-import { EventsPage } from '../pages/EventsPage';
-import { SettingsPage } from '../pages/SettingsPage';
 import { NotFoundPage } from '../pages/NotFoundPage';
+
+const OverviewPage = React.lazy(() =>
+  import('../pages/OverviewPage').then((m) => ({ default: m.OverviewPage })),
+);
+const JobsPage = React.lazy(() =>
+  import('../pages/JobsPage').then((m) => ({ default: m.JobsPage })),
+);
+const JobDetailsPage = React.lazy(() =>
+  import('../pages/JobDetailsPage').then((m) => ({ default: m.JobDetailsPage })),
+);
+const WorkersPage = React.lazy(() =>
+  import('../pages/WorkersPage').then((m) => ({ default: m.WorkersPage })),
+);
+const TopologyPage = React.lazy(() =>
+  import('../pages/TopologyPage').then((m) => ({ default: m.TopologyPage })),
+);
+const EventsPage = React.lazy(() =>
+  import('../pages/EventsPage').then((m) => ({ default: m.EventsPage })),
+);
+const SettingsPage = React.lazy(() =>
+  import('../pages/SettingsPage').then((m) => ({ default: m.SettingsPage })),
+);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -59,26 +75,28 @@ export const App: React.FC = () => (
     <QueryClientProvider client={queryClient}>
       <ThemeProvider>
         <AuthProvider>
-          <ToastProvider>
+          <NavigationLoadingProvider>
             <BrowserRouter>
-              <LayoutGroup>
-                <Routes>
-                  <Route path="/" element={<LandingPage />} />
-                  <Route path="/app" element={<DashboardLayout />}>
-                    <Route index element={<OverviewPage />} />
-                    <Route path="jobs" element={<JobsPage />} />
-                    <Route path="jobs/:jobId" element={<JobDetailsPage />} />
-                    <Route path="workers" element={<WorkersPage />} />
-                    <Route path="cluster" element={<TopologyPage />} />
-                    <Route path="events" element={<EventsPage />} />
-                    <Route path="settings" element={<SettingsPage />} />
-                  </Route>
-                  <Route path="/dashboard" element={<Navigate to="/app" replace />} />
-                  <Route path="*" element={<NotFoundPage />} />
-                </Routes>
-              </LayoutGroup>
+              <ToastProvider>
+                <LayoutGroup>
+                  <Routes>
+                    <Route path="/" element={<LandingPage />} />
+                    <Route path="/app" element={<DashboardLayout />}>
+                      <Route index element={<OverviewPage />} />
+                      <Route path="jobs" element={<JobsPage />} />
+                      <Route path="jobs/:jobId" element={<JobDetailsPage />} />
+                      <Route path="workers" element={<WorkersPage />} />
+                      <Route path="cluster" element={<TopologyPage />} />
+                      <Route path="events" element={<EventsPage />} />
+                      <Route path="settings" element={<SettingsPage />} />
+                    </Route>
+                    <Route path="/dashboard" element={<Navigate to="/app" replace />} />
+                    <Route path="*" element={<NotFoundPage />} />
+                  </Routes>
+                </LayoutGroup>
+              </ToastProvider>
             </BrowserRouter>
-          </ToastProvider>
+          </NavigationLoadingProvider>
         </AuthProvider>
       </ThemeProvider>
     </QueryClientProvider>

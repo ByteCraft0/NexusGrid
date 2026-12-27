@@ -29,6 +29,11 @@ func TestGatewayConfigValidationRejectsNonLoopback(t *testing.T) {
 	if err := cfg.Validate(); err == nil {
 		t.Fatal("expected non-loopback listen address to be rejected")
 	}
+
+	cfg.AllowNonLoopbackBind = true
+	if err := cfg.Validate(); err != nil {
+		t.Fatalf("expected AllowNonLoopbackBind=true to validate, got: %v", err)
+	}
 }
 
 func TestGatewaySecurityAndMTLSIntegration(t *testing.T) {
@@ -469,5 +474,79 @@ func TestGatewayInstanceIsolationConcurrentBootstrapAndObserverOnly(t *testing.T
 	_ = resp.Body.Close()
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("expected 403 for observer-only gateway on POST /api/v1/jobs, got %d", resp.StatusCode)
+	}
+}
+
+func TestGatewayHealthAndReadinessEndpoints(t *testing.T) {
+	lis, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("net.Listen: %v", err)
+	}
+	ctrlCfg := config.DefaultControllerConfig()
+	ctrlCfg.ListenAddr = lis.Addr().String()
+	reg, _ := workloads.NewDefaultRegistry()
+	srv, err := controller.NewServer(ctrlCfg, store.NewMemoryStore(), reg)
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	if err := srv.StartWithListener(lis); err != nil {
+		t.Fatalf("srv.StartWithListener: %v", err)
+	}
+	ctrlAddr := lis.Addr()
+
+	gw, _, err := New(Config{
+		ListenAddr:     "127.0.0.1:0",
+		ControllerAddr: ctrlAddr.String(),
+		SecurityMode:   security.SecurityModeLoopback,
+	})
+	if err != nil {
+		t.Fatalf("gateway.New: %v", err)
+	}
+	gwAddr, err := gw.Start()
+	if err != nil {
+		t.Fatalf("gw.Start: %v", err)
+	}
+	defer func() { _ = gw.Shutdown(context.Background()) }()
+
+	baseURL := "http://" + gwAddr.String()
+	httpClient := &http.Client{Timeout: 5 * time.Second}
+
+	resp, err := httpClient.Get(baseURL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/healthz status = %d, want 200", resp.StatusCode)
+	}
+
+	resp, err = httpClient.Get(baseURL + "/readyz")
+	if err != nil {
+		t.Fatalf("GET /readyz: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/readyz status = %d, want 200", resp.StatusCode)
+	}
+
+	// Shut down controller; /readyz must fail closed (503) while /healthz stays 200.
+	_ = srv.Shutdown(context.Background())
+
+	resp, err = httpClient.Get(baseURL + "/readyz")
+	if err != nil {
+		t.Fatalf("GET /readyz after controller stop: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("/readyz after controller stop = %d, want 503", resp.StatusCode)
+	}
+
+	resp, err = httpClient.Get(baseURL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz after controller stop: %v", err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("/healthz after controller stop = %d, want 200", resp.StatusCode)
 	}
 }

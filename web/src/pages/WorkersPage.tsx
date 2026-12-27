@@ -1,21 +1,28 @@
 import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
+import { motion } from 'motion/react';
 import { useQuery } from '@tanstack/react-query';
 import { Search, LayoutGrid, List as ListIcon } from 'lucide-react';
 import { api } from '../api/client';
 import { useTheme } from '../app/themeHooks';
+import { useReportRouteLoading } from '../app/navigationLoadingHooks';
 import type { ControllerInfo, WorkerSummary } from '../types/api';
-import { Badge, Button, Card } from '../components/UI';
+import { Badge, StatusIndicator } from '../components/UI';
+import { ActionControl, SegmentedCapsule } from '../components/controls/ControlSystem';
+import { PageHeader, UnderlineTabs } from '../components/DashboardPrimitives';
 import { stateToTone } from '../components/uiTone';
-import { Drawer, EmptyState, ErrorState, LoadingSkeleton } from '../components/Overlay';
+import { Drawer, EmptyState, ErrorState } from '../components/Overlay';
+import { WorkersSkeleton } from '../components/PageSkeletons';
 
 interface OutletCtx {
   controllerInfo?: ControllerInfo;
 }
 
+const ACTIVITY_FILTERS = ['all', 'busy', 'idle', 'expired', 'unavailable'] as const;
+
 export const WorkersPage: React.FC = () => {
   const { controllerInfo } = useOutletContext<OutletCtx>();
-  const { refreshIntervalMs } = useTheme();
+  const { refreshIntervalMs, reducedMotion } = useTheme();
   const [search, setSearch] = useState('');
   const [activityFilter, setActivityFilter] = useState('all');
   const [viewMode, setViewMode] = useState<'table' | 'cards'>('table');
@@ -38,6 +45,8 @@ export const WorkersPage: React.FC = () => {
     enabled: hasObserver && Boolean(selectedWorker),
   });
 
+  useReportRouteLoading(hasObserver && workersQuery.isLoading, 'workers-data', 'Loading workers');
+
   if (!hasObserver) {
     return (
       <ErrorState
@@ -55,63 +64,55 @@ export const WorkersPage: React.FC = () => {
   const unavailCount = workers.filter((w) => w.activityState === 'unavailable').length;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <h1 className="sr-only">Workers Monitoring</h1>
-      <Card style={{ padding: '12px 16px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap', fontSize: '13px' }}>
-          <Badge tone="secondary">OPERATOR READ-ONLY</Badge>
-          <span>Authenticated worker sessions and slot capacities. Hardware CPU/RAM metrics are not exposed.</span>
-        </div>
-        <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
-          {busyCount} BUSY · {idleCount} IDLE · {expiredCount} EXPIRED · {unavailCount} UNAVAILABLE
-        </div>
-      </Card>
-
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '10px', alignItems: 'center' }}>
-        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px', alignItems: 'center', flex: '1 1 300px' }}>
-          <div style={{ position: 'relative', flex: '1 1 220px', maxWidth: '320px' }}>
-            <Search size={14} style={{ position: 'absolute', left: '10px', top: '11px', color: 'var(--text-muted)' }} />
-            <input
-              aria-label="Filter by worker ID or session"
-              placeholder="Filter by worker ID or session..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              style={{
-                width: '100%',
-                height: '36px',
-                padding: '0 10px 0 32px',
-                borderRadius: '4px',
-                border: '1px solid var(--border-primary)',
-                backgroundColor: 'var(--bg-surface)',
-                color: 'var(--text-primary)',
-                fontSize: '13px',
-              }}
-            />
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <PageHeader
+        eyebrow="OPERATOR READ-ONLY · OBSERVER SCOPE"
+        title="Compute"
+        accent="Workers"
+        subtitle="Authenticated worker sessions, heartbeats, and slot capacities. Hardware CPU/RAM metrics are not exposed."
+        actions={
+          <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
+            {busyCount} BUSY · {idleCount} IDLE · {expiredCount} EXPIRED · {unavailCount} UNAVAILABLE
           </div>
-          {(['all', 'busy', 'idle', 'expired', 'unavailable'] as const).map((st) => (
-            <Button
-              key={st}
-              size="sm"
-              variant={activityFilter === st ? 'primary' : 'secondary'}
-              onClick={() => setActivityFilter(st)}
-            >
-              {st.toUpperCase()}
-            </Button>
-          ))}
+        }
+      />
+
+      <div data-route-section style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '12px', alignItems: 'center' }}>
+        <div className="nx-field-control-wrap" style={{ position: 'relative', flex: '1 1 240px', maxWidth: '340px' }}>
+          <Search size={14} style={{ position: 'absolute', left: '2px', top: '11px', color: 'var(--text-muted)' }} />
+          <input
+            aria-label="Filter by worker ID or session"
+            placeholder="Filter by worker ID or session..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="nx-field-input"
+            style={{ paddingLeft: '24px' }}
+          />
         </div>
 
-        <div style={{ display: 'flex', gap: '4px' }}>
-          <Button size="sm" variant={viewMode === 'table' ? 'primary' : 'secondary'} onClick={() => setViewMode('table')}>
-            <ListIcon size={14} /> Table
-          </Button>
-          <Button size="sm" variant={viewMode === 'cards' ? 'primary' : 'secondary'} onClick={() => setViewMode('cards')}>
-            <LayoutGrid size={14} /> Cards
-          </Button>
-        </div>
+        <SegmentedCapsule
+          id="workers-view-mode"
+          ariaLabel="Workers view mode"
+          value={viewMode}
+          onChange={setViewMode}
+          options={[
+            { key: 'table', label: 'Table', icon: <ListIcon size={13} /> },
+            { key: 'cards', label: 'Grid', icon: <LayoutGrid size={13} /> },
+          ]}
+        />
+      </div>
+
+      <div data-route-section>
+        <UnderlineTabs
+          id="workers-activity-filter"
+          items={ACTIVITY_FILTERS.map((st) => ({ key: st, label: st }))}
+          activeKey={activityFilter}
+          onChange={setActivityFilter}
+        />
       </div>
 
       {workersQuery.isLoading ? (
-        <LoadingSkeleton rows={5} />
+        <WorkersSkeleton rows={5} />
       ) : workersQuery.isError ? (
         <ErrorState message={(workersQuery.error as Error).message} onRetry={() => void workersQuery.refetch()} />
       ) : workers.length === 0 ? (
@@ -120,67 +121,108 @@ export const WorkersPage: React.FC = () => {
           description="Submitted jobs remain queued in the store until an authenticated worker registers."
         />
       ) : viewMode === 'table' ? (
-        <Card style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+        <div className="dash-ledger-wrap" data-route-section>
+          <table className="dash-ledger-table">
             <thead>
-              <tr className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'left', borderBottom: '1px solid var(--border-primary)' }}>
-                <th style={{ padding: '8px' }}>WORKER ID</th>
-                <th style={{ padding: '8px' }}>STATE</th>
-                <th style={{ padding: '8px' }}>SLOTS</th>
-                <th style={{ padding: '8px' }}>ACTIVE JOBS</th>
-                <th style={{ padding: '8px' }}>LAST HEARTBEAT</th>
+              <tr>
+                <th>Worker ID</th>
+                <th>State</th>
+                <th>Slot Capacity</th>
+                <th>Active Jobs</th>
+                <th>Last Heartbeat</th>
               </tr>
             </thead>
             <tbody>
               {workers.map((w) => (
                 <tr
                   key={`${w.principalId}:${w.workerId}`}
+                  className={selectedWorker?.workerId === w.workerId ? 'selected' : ''}
                   onClick={() => setSelectedWorker(w)}
-                  style={{
-                    borderBottom: '1px solid var(--border-subtle)',
-                    cursor: 'pointer',
-                    backgroundColor: selectedWorker?.workerId === w.workerId ? 'var(--bg-elevated)' : 'transparent',
-                  }}
+                  style={{ cursor: 'pointer' }}
                 >
-                  <td className="font-mono" style={{ padding: '10px 8px', color: 'var(--accent-primary)' }}>
+                  <td className="font-mono" style={{ color: 'var(--accent-primary)', fontWeight: 500 }}>
                     {w.workerId}
                   </td>
-                  <td style={{ padding: '10px 8px' }}>
-                    <Badge tone={stateToTone(w.activityState)}>{w.activityState}</Badge>
+                  <td>
+                    <StatusIndicator tone={stateToTone(w.activityState)}>{w.activityState}</StatusIndicator>
                   </td>
-                  <td className="font-mono" style={{ padding: '10px 8px' }}>
-                    {w.occupiedSlots} / {w.totalSlots} used
+                  <td>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                      <div style={{ display: 'flex', gap: '3px' }} aria-hidden="true">
+                        {Array.from({ length: Math.max(1, w.totalSlots) }).map((_, idx) => (
+                          <span
+                            key={idx}
+                            style={{
+                              width: '12px',
+                              height: '6px',
+                              borderRadius: '1px',
+                              backgroundColor: idx < w.occupiedSlots ? 'var(--accent-primary)' : 'var(--border-primary)',
+                            }}
+                          />
+                        ))}
+                      </div>
+                      <span className="font-mono" style={{ fontSize: '12px' }}>
+                        {w.occupiedSlots} / {w.totalSlots} used
+                      </span>
+                    </div>
                   </td>
-                  <td className="font-mono" style={{ padding: '10px 8px' }}>
+                  <td className="font-mono">
                     {(w.activeJobIds ?? []).length > 0 ? w.activeJobIds.join(', ') : 'None'}
                   </td>
-                  <td className="font-mono" style={{ padding: '10px 8px', color: 'var(--text-muted)' }}>
+                  <td className="font-mono" style={{ color: 'var(--text-muted)' }}>
                     {w.lastHeartbeatAt ?? '—'}
                   </td>
                 </tr>
               ))}
             </tbody>
           </table>
-        </Card>
+        </div>
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
+        <div
+          data-route-section
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+            gap: '24px',
+          }}
+        >
           {workers.map((w) => (
-            <Card key={`${w.principalId}:${w.workerId}`}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
-                <span className="font-mono" style={{ fontWeight: 600, color: 'var(--accent-primary)' }}>
+            <motion.div
+              key={`${w.principalId}:${w.workerId}`}
+              whileHover={reducedMotion ? undefined : { y: -2 }}
+              transition={{ duration: 0.16 }}
+              onClick={() => setSelectedWorker(w)}
+              style={{
+                padding: '16px 0 16px 16px',
+                borderLeft: `2px solid ${w.activityState === 'busy' ? 'var(--accent-primary)' : w.activityState === 'idle' ? 'var(--accent-secondary)' : 'var(--border-primary)'}`,
+                borderBottom: '1px solid var(--border-subtle)',
+                cursor: 'pointer',
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
+                <span className="font-mono" style={{ fontSize: '14px', fontWeight: 600, color: 'var(--accent-primary)' }}>
                   {w.workerId}
                 </span>
-                <Badge tone={stateToTone(w.activityState)}>{w.activityState}</Badge>
+                <StatusIndicator tone={stateToTone(w.activityState)}>{w.activityState}</StatusIndicator>
               </div>
-              <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '20px' }}>
+              <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '21px' }}>
                 <div>Slots: {w.occupiedSlots} / {w.totalSlots}</div>
                 <div>Session: {w.sessionId}</div>
                 <div>Heartbeat: {w.lastHeartbeatAt ?? '—'}</div>
               </div>
-              <Button size="sm" variant="secondary" style={{ marginTop: '10px', width: '100%' }} onClick={() => setSelectedWorker(w)}>
-                Inspect Worker
-              </Button>
-            </Card>
+              <div style={{ marginTop: '12px' }}>
+                <ActionControl
+                  size="sm"
+                  variant="corner-bracket"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelectedWorker(w);
+                  }}
+                >
+                  Inspect Worker
+                </ActionControl>
+              </div>
+            </motion.div>
           ))}
         </div>
       )}
@@ -192,7 +234,7 @@ export const WorkersPage: React.FC = () => {
         subtitle="WORKER INSPECTION"
       >
         {selectedWorker && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
               <span className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Activity State</span>
               <Badge tone={stateToTone(selectedWorker.activityState)}>{selectedWorker.activityState}</Badge>
@@ -206,8 +248,8 @@ export const WorkersPage: React.FC = () => {
               <div style={{ color: 'var(--text-muted)' }}>CPU / Memory: Unavailable (not exposed)</div>
             </div>
 
-            <div>
-              <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '6px' }}>
+            <div style={{ paddingTop: '12px', borderTop: '1px solid var(--border-subtle)' }}>
+              <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '8px' }}>
                 SLOT FAN-OUT ({selectedWorker.occupiedSlots} / {selectedWorker.totalSlots} occupied)
               </div>
               <div style={{ display: 'grid', gridTemplateColumns: `repeat(${Math.max(1, selectedWorker.totalSlots)}, 1fr)`, gap: '4px' }}>
@@ -226,13 +268,13 @@ export const WorkersPage: React.FC = () => {
             </div>
 
             {workerDetailQuery.data && workerDetailQuery.data.slots.length > 0 && (
-              <div>
-                <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '6px' }}>
+              <div style={{ paddingTop: '12px', borderTop: '1px solid var(--border-subtle)' }}>
+                <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '8px' }}>
                   ACTIVE SLOT ASSIGNMENTS
                 </div>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
                   {workerDetailQuery.data.slots.map((sl) => (
-                    <div key={sl.slotId} style={{ padding: '8px 10px', border: '1px solid var(--border-subtle)', borderRadius: '4px', fontSize: '12px' }} className="font-mono">
+                    <div key={sl.slotId} style={{ paddingLeft: '10px', borderLeft: '2px solid var(--accent-primary)', fontSize: '12px' }} className="font-mono">
                       <div>{sl.slotId} → {sl.taskId}</div>
                       <div style={{ color: 'var(--text-muted)', fontSize: '11px' }}>
                         job: {sl.jobId} · lease expires: {sl.leaseExpiresAt ?? '—'}

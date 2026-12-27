@@ -63,13 +63,13 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 				return err
 			}
 			if !now.Before(att.HardDeadline) {
-				if err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
+				if _, err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
 					return err
 				}
 				return fmt.Errorf("%w: claim_id %q attempt deadline exceeded", store.ErrClaimRevokedOrExpired, params.ClaimID)
 			}
 			if !now.Before(att.LeaseExpiresAt) {
-				if err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
+				if _, err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
 					return err
 				}
 				return fmt.Errorf("%w: claim_id %q lease expired", store.ErrClaimRevokedOrExpired, params.ClaimID)
@@ -98,11 +98,11 @@ func (s *PostgresStore) ClaimTask(params store.ClaimTaskParams) (*store.ClaimTas
 			oldAtt, err := getAttemptForUpdateTx(ctx, tx, domain.AttemptID(oldAttID))
 			if err == nil && oldAtt.State == domain.AttemptStateActive {
 				if !now.Before(oldAtt.HardDeadline) {
-					if err := s.expireAttemptTx(ctx, tx, oldAtt.ID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
+					if _, err := s.expireAttemptTx(ctx, tx, oldAtt.ID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
 						return err
 					}
 				} else if !now.Before(oldAtt.LeaseExpiresAt) {
-					if err := s.expireAttemptTx(ctx, tx, oldAtt.ID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
+					if _, err := s.expireAttemptTx(ctx, tx, oldAtt.ID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
 						return err
 					}
 				}
@@ -346,13 +346,13 @@ func (s *PostgresStore) RenewLeaseForPrincipal(principalID domain.PrincipalID, w
 			return err
 		}
 		if !now.Before(att.HardDeadline) {
-			if err := s.expireAttemptTx(ctx, tx, attemptID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
+			if _, err := s.expireAttemptTx(ctx, tx, attemptID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
 				return err
 			}
 			return fmt.Errorf("%w: attempt %q hard deadline exceeded", store.ErrAttemptDeadlineExceeded, attemptID)
 		}
 		if !now.Before(att.LeaseExpiresAt) {
-			if err := s.expireAttemptTx(ctx, tx, attemptID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
+			if _, err := s.expireAttemptTx(ctx, tx, attemptID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
 				return err
 			}
 			return fmt.Errorf("%w: attempt %q lease expired", store.ErrLeaseExpired, attemptID)
@@ -381,15 +381,23 @@ func (s *PostgresStore) RenewLeaseForPrincipal(principalID domain.PrincipalID, w
 // ReportResult atomically validates ownership, records a task result or failure, releases the slot,
 // and aggregates the job result when all tasks have completed.
 func (s *PostgresStore) ReportResult(params store.ReportResultParams) (bool, error) {
+	dup, _, err := s.ReportResultWithOutcome(params)
+	return dup, err
+}
+
+// ReportResultWithOutcome atomically validates ownership, records a task result or failure, releases the slot,
+// aggregates the job result when all tasks have completed, and reports any committed terminal job transition.
+func (s *PostgresStore) ReportResultWithOutcome(params store.ReportResultParams) (bool, store.JobOutcomeTransition, error) {
 	if params.WorkerID == "" || params.SessionID == "" || params.TaskID == "" || params.AttemptID == "" {
-		return false, fmt.Errorf("%w: worker_id, session_id, task_id, and attempt_id must not be empty", store.ErrInvalidStoreInput)
+		return false, store.JobOutcomeNone, fmt.Errorf("%w: worker_id, session_id, task_id, and attempt_id must not be empty", store.ErrInvalidStoreInput)
 	}
 	if (params.Result == nil && params.Failure == nil) || (params.Result != nil && params.Failure != nil) {
-		return false, fmt.Errorf("%w: exactly one of result or failure must be provided", store.ErrInvalidStoreInput)
+		return false, store.JobOutcomeNone, fmt.Errorf("%w: exactly one of result or failure must be provided", store.ErrInvalidStoreInput)
 	}
 
 	principalID := normalizeWorkerPrincipal(params.PrincipalID)
 	var duplicate bool
+	var outcome store.JobOutcomeTransition
 	err := s.withAuthTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
 		if _, err := lockStorePolicyTx(ctx, tx, false); err != nil {
 			return err
@@ -473,13 +481,13 @@ func (s *PostgresStore) ReportResult(params store.ReportResultParams) (bool, err
 			return err
 		}
 		if !now.Before(att.HardDeadline) {
-			if err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
+			if _, err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeDeadlineExceeded, "attempt hard deadline exceeded"); err != nil {
 				return err
 			}
 			return fmt.Errorf("%w: attempt %q hard deadline exceeded", store.ErrAttemptDeadlineExceeded, att.ID)
 		}
 		if !now.Before(att.LeaseExpiresAt) {
-			if err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
+			if _, err := s.expireAttemptTx(ctx, tx, att.ID, now, domain.FailureCodeLeaseExpired, "task lease expired"); err != nil {
 				return err
 			}
 			return fmt.Errorf("%w: attempt %q lease expired", store.ErrLeaseExpired, att.ID)
@@ -611,6 +619,7 @@ func (s *PostgresStore) ReportResult(params store.ReportResultParams) (bool, err
 				`, string(att.JobID), jrJSON, now); err != nil {
 					return mapPGError(err)
 				}
+				outcome = store.JobOutcomeCompleted
 			}
 			return nil
 		}
@@ -643,12 +652,19 @@ func (s *PostgresStore) ReportResult(params store.ReportResultParams) (bool, err
 		if err := releaseSlotTx(ctx, tx, att.SessionID, att.SlotID, att.ID); err != nil {
 			return err
 		}
-		return s.handleTaskFailureTx(ctx, tx, att.TaskID, att.ID, classifiedFail, now)
+		failedJob, err := s.handleTaskFailureTx(ctx, tx, att.TaskID, att.ID, classifiedFail, now)
+		if err != nil {
+			return err
+		}
+		if failedJob {
+			outcome = store.JobOutcomeFailed
+		}
+		return nil
 	})
 	if err != nil {
-		return false, err
+		return false, store.JobOutcomeNone, err
 	}
-	return duplicate, nil
+	return duplicate, outcome, nil
 }
 
 // GetAttempt returns a copy of the attempt with the given ID.

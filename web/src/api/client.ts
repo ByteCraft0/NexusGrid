@@ -22,6 +22,7 @@ export class GatewayError extends Error {
 }
 
 let csrfTokenMemory = '';
+let unauthorizedListener: (() => void) | null = null;
 
 export function setCsrfToken(token: string): void {
   csrfTokenMemory = token;
@@ -29,6 +30,10 @@ export function setCsrfToken(token: string): void {
 
 export function clearCsrfToken(): void {
   csrfTokenMemory = '';
+}
+
+export function onUnauthorized(listener: (() => void) | null): void {
+  unauthorizedListener = listener;
 }
 
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -56,6 +61,9 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       }
     } catch {
       // ignore non-JSON error body
+    }
+    if (res.status === 401 && !path.startsWith('/api/auth/')) {
+      unauthorizedListener?.();
     }
     throw new GatewayError(res.status, msg);
   }

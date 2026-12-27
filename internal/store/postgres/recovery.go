@@ -105,7 +105,7 @@ func (s *PostgresStore) RecoverWithReport(ctx context.Context) (RecoveryReport, 
 		}
 
 		// 2. Expire overdue leases, hard deadlines, and timed-out sessions.
-		ea, es, err := s.expireLeasesAndSessionsTx(ctx, tx, s.sessionTimeout)
+		ea, es, _, err := s.expireLeasesAndSessionsTx(ctx, tx, s.sessionTimeout)
 		if err != nil {
 			return err
 		}

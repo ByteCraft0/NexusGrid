@@ -14,8 +14,13 @@ import { JobsPage } from '../pages/JobsPage';
 import { WorkersPage } from '../pages/WorkersPage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { TopologyPage } from '../pages/TopologyPage';
+import { EventsPage } from '../pages/EventsPage';
 import { WorkerFanOutGroup } from '../components/WorkerFanOutGroup';
 import { SwipeableJobRow } from '../components/SwipeableJobRow';
+import { DashboardBackground } from '../components/backgrounds/DashboardBackground';
+import { resolveSceneForPath } from '../components/backgrounds/bgTypes';
+import { BorderlessMetric, UnderlineTabs } from '../components/DashboardPrimitives';
+import { ActionControl, ElasticToggle, SegmentedCapsule } from '../components/controls/ControlSystem';
 import { api } from '../api/client';
 import type { ControllerInfo } from '../types/api';
 
@@ -33,8 +38,29 @@ if (typeof globalThis.IntersectionObserver === 'undefined') {
   } as unknown as typeof IntersectionObserver;
 }
 
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+}
+
 if (typeof globalThis.PointerEvent === 'undefined') {
   globalThis.PointerEvent = MouseEvent as unknown as typeof PointerEvent;
+}
+
+if (typeof window !== 'undefined' && typeof window.matchMedia !== 'function') {
+  window.matchMedia = ((query: string) => ({
+    matches: false,
+    media: query,
+    onchange: null,
+    addListener: () => {},
+    removeListener: () => {},
+    addEventListener: () => {},
+    removeEventListener: () => {},
+    dispatchEvent: () => false,
+  })) as typeof window.matchMedia;
 }
 
 function renderWithProviders(ui: React.ReactElement) {
@@ -55,7 +81,7 @@ describe('LandingPage', () => {
 
   it('renders approved headline, supporting copy, and demo count_primes_v1 values', () => {
     renderWithProviders(<LandingPage />);
-    expect(screen.getByText(/Compute beyond a single machine/i)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/Compute beyond a single machine/i);
     expect(screen.getByText(/9,592 primes/i)).toBeInTheDocument();
     expect(screen.getByText(/DEMONSTRATION DATA/i)).toBeInTheDocument();
   });
@@ -248,7 +274,7 @@ describe('Dashboard Functional & Security Flows', () => {
         </ThemeProvider>
       </QueryClientProvider>,
     );
-    const toggleCheckbox = screen.getByRole('checkbox', { name: /Enable Reduced Motion/i });
+    const toggleCheckbox = screen.getByRole('switch', { name: /Enable Reduced Motion/i });
     fireEvent.click(toggleCheckbox);
     await waitFor(() => {
       expect(document.documentElement.getAttribute('data-reduced-motion')).toBe('true');
@@ -443,7 +469,7 @@ describe('Dashboard Functional & Security Flows', () => {
       </QueryClientProvider>,
     );
 
-    const workerNode = await screen.findByRole('button', { name: /Worker w1/i });
+    const workerNode = await screen.findByRole('button', { name: /^w1\b/i });
     const resetBtn = screen.getByRole('button', { name: /Reset Layout/i });
     expect(resetBtn).toBeDisabled();
 
@@ -502,5 +528,221 @@ describe('Dashboard Functional & Security Flows', () => {
     fireEvent.pointerCancel(fgRow, { pointerId: 2 });
     expect(rowWrapper.getAttribute('data-swipe-open')).toBe('true');
     expect(fgRow.style.userSelect).toBe('text');
+  });
+
+  it('switches between dark and light themes and expands event details cleanly', async () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const clientInfo: ControllerInfo = {
+      available: true,
+      controllerEndpoint: '127.0.0.1:9090',
+      securityMode: 'mtls',
+      negotiatedTlsVersion: 'TLS 1.3',
+      callerPrincipal: 'client-1',
+      callerRole: 'client',
+      callerUri: 'nexusgrid://client/client-1',
+      hasClientIdentity: true,
+      hasObserverIdentity: false,
+      authorizedScopes: ['jobs:read', 'jobs:write'],
+      buildVersion: 'v1.0.0',
+      protocolVersion: 'nexus.v1',
+      storeBackend: 'postgres',
+      schemaVersion: 1,
+      serverTime: '2026-12-27T00:00:00Z',
+      authorityEpoch: 1,
+      certNotBefore: '2026-01-01T00:00:00Z',
+      certNotAfter: '2027-01-01T00:00:00Z',
+    };
+
+    vi.spyOn(api, 'listClientActivity').mockResolvedValue({
+      events: [
+        {
+          eventId: 'evt-test-1',
+          eventType: 'job_submitted',
+          severity: 'info',
+          source: 'authoritative',
+          summary: 'Submitted count_primes_v1',
+          detail: '4 tasks partitioned',
+          timestamp: '2026-12-27T00:00:00Z',
+          jobId: 'job-0001',
+          taskId: '',
+          attemptId: '',
+          workerId: '',
+          sessionId: '',
+        },
+      ],
+      totalCount: 1,
+      hasMore: false,
+      nextOffset: 0,
+    });
+
+    render(
+      <QueryClientProvider client={qc}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/settings']}>
+            <Routes>
+              <Route element={<Outlet context={{ controllerInfo: clientInfo, controllerConnected: true }} />}>
+                <Route path="/settings" element={<SettingsPage />} />
+                <Route path="/events" element={<EventsPage />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const themeBtn = screen.getByRole('button', { name: 'Light' });
+    fireEvent.click(themeBtn);
+    await waitFor(() => {
+      expect(document.documentElement.getAttribute('data-theme')).toBe('light');
+    });
+
+    // EventsPage detail expansion
+    render(
+      <QueryClientProvider client={qc}>
+        <ThemeProvider>
+          <MemoryRouter initialEntries={['/events']}>
+            <Routes>
+              <Route element={<Outlet context={{ controllerInfo: clientInfo, controllerConnected: true }} />}>
+                <Route path="/events" element={<EventsPage />} />
+              </Route>
+            </Routes>
+          </MemoryRouter>
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+
+    const expandBtn = await screen.findByRole('button', { name: /Expand event details/i });
+    fireEvent.click(expandBtn);
+    expect(await screen.findByText(/event_id: evt-test-1/i)).toBeInTheDocument();
+  });
+});
+
+describe('Dashboard Background System & Open-Canvas Primitives', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  it('resolves distinct animated scenes per route', () => {
+    expect(resolveSceneForPath('/app')).toBe('particle-sphere');
+    expect(resolveSceneForPath('/app/jobs')).toBe('pixel-streams');
+    expect(resolveSceneForPath('/app/jobs/job-0001')).toBe('orbital-motion');
+    expect(resolveSceneForPath('/app/workers')).toBe('compute-cubes');
+    expect(resolveSceneForPath('/app/cluster')).toBe('technical-canvas');
+    expect(resolveSceneForPath('/app/events')).toBe('chronological-signals');
+    expect(resolveSceneForPath('/app/settings')).toBe('translucent-silk');
+  });
+
+  it('falls back gracefully without WebGL and respects reduced motion', () => {
+    localStorage.setItem('nexusgrid_reduced_motion', 'true');
+    renderWithProviders(<DashboardBackground sceneId="particle-sphere" />);
+    const bg = screen.getByTestId('dashboard-background');
+    expect(bg).toHaveAttribute('aria-hidden', 'true');
+    expect(bg).toHaveAttribute('data-reduced-motion', 'true');
+    // Without WebGL in jsdom, WebGL scenes fall back to technical-canvas
+    expect(bg).toHaveAttribute('data-scene', 'technical-canvas');
+  });
+
+  it('renders BorderlessMetric and UnderlineTabs with keyboard/click switching', () => {
+    const onChange = vi.fn();
+    renderWithProviders(
+      <>
+        <BorderlessMetric label="Submitted Jobs" value={42} scope="CLIENT" sublabel="postgres" />
+        <UnderlineTabs
+          id="test-tabs"
+          items={[
+            { key: 'all', label: 'all' },
+            { key: 'running', label: 'running' },
+          ]}
+          activeKey="all"
+          onChange={onChange}
+        />
+      </>,
+    );
+    expect(screen.getByText('Submitted Jobs')).toBeInTheDocument();
+    expect(screen.getByText('42')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('tab', { name: 'running' }));
+    expect(onChange).toHaveBeenCalledWith('running');
+  });
+});
+
+describe('Interactive Control System Variants', () => {
+  it('renders distinct button variants with native button semantics and click handling', () => {
+    const onClick = vi.fn();
+    renderWithProviders(
+      <>
+        <ActionControl variant="capsule-primary" onClick={onClick}>Primary Capsule</ActionControl>
+        <ActionControl variant="chamfered" onClick={onClick}>Execute Workload</ActionControl>
+        <ActionControl variant="circle-icon" aria-label="Refresh circle" onClick={onClick} />
+        <ActionControl variant="corner-bracket" onClick={onClick}>Inspect Job</ActionControl>
+        <ActionControl variant="underline-action" onClick={onClick}>View Activity</ActionControl>
+        <ActionControl variant="split-capsule" onClick={onClick}>Open Explorer</ActionControl>
+        <ActionControl variant="diamond-icon" aria-label="Zoom diamond" onClick={onClick} />
+        <ActionControl variant="hex-tech" onClick={onClick}>Fit</ActionControl>
+        <ActionControl variant="destructive" onClick={onClick}>Cancel Job</ActionControl>
+      </>,
+    );
+
+    const names = [
+      'Primary Capsule',
+      'Execute Workload',
+      'Refresh circle',
+      'Inspect Job',
+      'View Activity',
+      'Open Explorer',
+      'Zoom diamond',
+      'Fit',
+      'Cancel Job',
+    ];
+    for (const name of names) {
+      const btn = screen.getByRole('button', { name });
+      expect(btn).toBeEnabled();
+      fireEvent.click(btn);
+    }
+    expect(onClick).toHaveBeenCalledTimes(names.length);
+  });
+
+  it('respects disabled and loading states on ActionControl', () => {
+    const onClick = vi.fn();
+    renderWithProviders(
+      <>
+        <ActionControl variant="chamfered" disabled onClick={onClick}>Disabled Action</ActionControl>
+        <ActionControl variant="capsule-primary" loading onClick={onClick}>Loading Action</ActionControl>
+      </>,
+    );
+    const disabledBtn = screen.getByRole('button', { name: 'Disabled Action' });
+    const loadingBtn = screen.getByRole('button', { name: 'Loading Action' });
+    expect(disabledBtn).toBeDisabled();
+    expect(loadingBtn).toBeDisabled();
+    expect(loadingBtn).toHaveAttribute('aria-busy', 'true');
+    fireEvent.click(disabledBtn);
+    fireEvent.click(loadingBtn);
+    expect(onClick).not.toHaveBeenCalled();
+  });
+
+  it('supports SegmentedCapsule and ElasticToggle state changes', () => {
+    const onSeg = vi.fn();
+    const onToggle = vi.fn();
+    renderWithProviders(
+      <>
+        <SegmentedCapsule
+          id="unit-seg"
+          ariaLabel="View mode"
+          value="table"
+          onChange={onSeg}
+          options={[
+            { key: 'table', label: 'Table' },
+            { key: 'grid', label: 'Grid' },
+          ]}
+        />
+        <ElasticToggle checked={false} onChange={onToggle} ariaLabel="Reduced motion toggle" />
+      </>,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Grid' }));
+    expect(onSeg).toHaveBeenCalledWith('grid');
+
+    const toggle = screen.getByRole('switch', { name: 'Reduced motion toggle' });
+    expect(toggle).toHaveAttribute('aria-checked', 'false');
+    fireEvent.click(toggle);
+    expect(onToggle).toHaveBeenCalledWith(true);
   });
 });

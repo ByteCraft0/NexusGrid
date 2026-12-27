@@ -10,13 +10,6 @@ html {
   color: var(--text-primary);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  scroll-behavior: smooth;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
 }
 
 body {
@@ -31,6 +24,7 @@ body {
 h1, h2, h3, h4, .font-display {
   font-family: var(--font-display);
   margin: 0;
+  letter-spacing: -0.02em;
 }
 
 .font-mono {
@@ -72,12 +66,20 @@ button, input, select, textarea {
   outline-offset: 2px;
 }
 
-/* Technical corner-bracket utility */
+/* Industrial-modern surface & layering */
 .tech-frame {
   position: relative;
   border: 1px solid var(--border-primary);
   background-color: var(--bg-surface);
+  background-image: var(--surface-sheen);
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  transition: border-color var(--motion-fast) var(--ease-out), box-shadow var(--motion-fast) var(--ease-out);
+}
+
+.tech-frame-interactive:hover {
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
 }
 
 .tech-brackets {
@@ -88,8 +90,8 @@ button, input, select, textarea {
 .tech-brackets::after {
   content: '';
   position: absolute;
-  width: 6px;
-  height: 6px;
+  width: 7px;
+  height: 7px;
   pointer-events: none;
 }
 
@@ -115,30 +117,121 @@ button, input, select, textarea {
   background-size: 32px 32px;
 }
 
-/* Radial dark-mode ink wipe overlay */
+/* Interactive table row hover & focus */
+.nexus-table-row {
+  border-bottom: 1px solid var(--border-subtle);
+  transition: background-color 140ms var(--ease-out);
+}
+
+.nexus-table-row:hover {
+  background-color: color-mix(in srgb, var(--bg-elevated) 68%, transparent);
+}
+
+.nexus-table-row:focus-within {
+  background-color: color-mix(in srgb, var(--bg-elevated) 68%, transparent);
+}
+
+/* Underlined technical form fields (Section 9) */
+.nx-field {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  width: 100%;
+}
+
+.nx-field-label {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-subtle);
+  transition: color 160ms var(--ease-out);
+}
+
+.nx-field:focus-within .nx-field-label {
+  color: var(--accent-primary);
+}
+
+.nx-field-control-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.nx-field-control-wrap::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background-color: var(--accent-primary);
+  transform: scaleX(0);
+  transform-origin: center;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.nx-field-control-wrap:focus-within::after {
+  transform: scaleX(1);
+}
+
+.nx-field-input,
+.nx-field-select {
+  height: 36px;
+  padding: 0 2px;
+  border: none;
+  border-bottom: 1.5px solid var(--border-strong);
+  border-radius: 0;
+  background-color: transparent;
+  color: var(--text-primary);
+  font-size: 13.5px;
+  width: 100%;
+  outline: none;
+  transition: border-color 160ms var(--ease-out), background-color 160ms var(--ease-out);
+}
+
+.nx-field-input:hover,
+.nx-field-select:hover {
+  border-bottom-color: var(--text-muted);
+}
+
+.nx-field-input:focus-visible,
+.nx-field-select:focus-visible {
+  outline: none;
+}
+
+.nx-field-select option {
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+}
+
+/* Radial theme wipe overlay */
 .ink-wipe-layer {
   position: fixed;
   inset: 0;
   z-index: 9999;
   pointer-events: none;
-  background-color: var(--wipe-color, #090D11);
+  background-color: var(--wipe-color, #080D14);
   animation: nexus-ink-wipe var(--motion-wipe) var(--ease-wipe) forwards;
 }
 
 @keyframes nexus-ink-wipe {
   from {
     clip-path: circle(0% at var(--wipe-x, 92%) var(--wipe-y, 4%));
-    opacity: 0.92;
+    opacity: 0.9;
   }
   to {
-    clip-path: circle(150% at var(--wipe-x, 92%) var(--wipe-y, 4%));
+    clip-path: circle(155% at var(--wipe-x, 92%) var(--wipe-y, 4%));
     opacity: 0;
   }
 }
 
 /* Loading skeleton pulse */
 @keyframes nexus-pulse {
-  0%, 100% { opacity: 0.55; }
+  0%, 100% { opacity: 0.6; }
   50% { opacity: 0.25; }
 }
 
@@ -146,6 +239,209 @@ button, input, select, textarea {
   background-color: var(--bg-elevated);
   border-radius: var(--radius-sm);
   animation: nexus-pulse 1.5s ease-in-out infinite;
+}
+
+/* Layout-aware skeleton shimmer (theme-aware, restrained) */
+@keyframes nx-shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+
+.nx-skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    color-mix(in srgb, var(--bg-elevated) 82%, transparent) 0%,
+    color-mix(in srgb, var(--accent-primary) 10%, var(--bg-elevated)) 50%,
+    color-mix(in srgb, var(--bg-elevated) 82%, transparent) 100%
+  );
+  background-size: 220% 100%;
+  animation: nx-shimmer 1.8s ease-in-out infinite;
+}
+
+/* NexusGrid Branded Geometric Convergence Loader */
+.nx-loader {
+  display: inline-flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px 24px;
+  color: var(--text-primary);
+}
+
+.nx-loader-compact {
+  flex-direction: row;
+  gap: 12px;
+  padding: 8px 12px;
+}
+
+.nx-loader-mark-wrap {
+  position: relative;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  border-radius: var(--radius-md);
+}
+
+.nx-loader-svg {
+  display: block;
+}
+
+@keyframes nx-diamond-morph {
+  0%, 100% {
+    transform: rotate(0deg) scale(1);
+    opacity: 0.95;
+  }
+  50% {
+    transform: rotate(45deg) scale(0.84);
+    opacity: 1;
+  }
+}
+
+@keyframes nx-node-converge-tl {
+  0%, 100% { transform: translate(0, 0); opacity: 0.85; }
+  50% { transform: translate(3px, 3px); opacity: 1; }
+}
+@keyframes nx-node-converge-tr {
+  0%, 100% { transform: translate(0, 0); opacity: 0.85; }
+  50% { transform: translate(-3px, 3px); opacity: 1; }
+}
+@keyframes nx-node-converge-bl {
+  0%, 100% { transform: translate(0, 0); opacity: 0.85; }
+  50% { transform: translate(3px, -3px); opacity: 1; }
+}
+@keyframes nx-node-converge-br {
+  0%, 100% { transform: translate(0, 0); opacity: 0.85; }
+  50% { transform: translate(-3px, -3px); opacity: 1; }
+}
+
+@keyframes nx-scan-sweep {
+  0% { transform: translateY(-100%); opacity: 0; }
+  30% { opacity: 0.85; }
+  70% { opacity: 0.85; }
+  100% { transform: translateY(220%); opacity: 0; }
+}
+
+.nx-loader:not([data-reduced-motion='true']) .nx-loader-diamond {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: nx-diamond-morph 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.nx-loader:not([data-reduced-motion='true']) .nx-loader-node-tl {
+  animation: nx-node-converge-tl 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.nx-loader:not([data-reduced-motion='true']) .nx-loader-node-tr {
+  animation: nx-node-converge-tr 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.nx-loader:not([data-reduced-motion='true']) .nx-loader-node-bl {
+  animation: nx-node-converge-bl 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+.nx-loader:not([data-reduced-motion='true']) .nx-loader-node-br {
+  animation: nx-node-converge-br 2.2s cubic-bezier(0.45, 0, 0.55, 1) infinite;
+}
+
+.nx-loader-scan {
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 45%;
+  background: linear-gradient(
+    180deg,
+    transparent 0%,
+    color-mix(in srgb, var(--accent-primary) 28%, transparent) 60%,
+    color-mix(in srgb, var(--accent-primary) 75%, transparent) 100%
+  );
+  border-bottom: 1.5px solid var(--accent-primary);
+  pointer-events: none;
+  animation: nx-scan-sweep 1.8s ease-in-out infinite;
+}
+
+.nx-loader-text {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  text-align: center;
+}
+
+.nx-loader-compact .nx-loader-text {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.nx-loader-label {
+  font-size: 12px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--text-primary);
+}
+
+.nx-loader-detail {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+/* Theme-aware minimal custom scrollbar (native scroll preserved) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--accent-primary) 34%, transparent) var(--bg-sunken);
+}
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+::-webkit-scrollbar-track {
+  background-color: var(--bg-sunken);
+}
+
+::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--accent-primary) 32%, transparent);
+  border-radius: var(--radius-full);
+  border: 2px solid var(--bg-sunken);
+  transition: background-color 180ms ease;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--accent-primary) 58%, transparent);
+}
+
+[data-theme='light'] ::-webkit-scrollbar-thumb {
+  background-color: color-mix(in srgb, var(--accent-secondary) 32%, transparent);
+}
+
+[data-theme='light'] ::-webkit-scrollbar-thumb:hover {
+  background-color: color-mix(in srgb, var(--accent-primary) 54%, transparent);
+}
+
+/* Non-blocking topbar scanning progress indicator */
+@keyframes nx-topbar-scan {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(310%); }
+}
+
+.nx-topbar-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  overflow: hidden;
+  background-color: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+  pointer-events: none;
+}
+
+.nx-topbar-progress-bar {
+  width: 34%;
+  height: 100%;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    var(--accent-primary) 50%,
+    color-mix(in srgb, var(--accent-secondary) 85%, var(--accent-primary)) 100%
+  );
+  animation: nx-topbar-scan 1.15s cubic-bezier(0.4, 0, 0.2, 1) infinite;
 }
 
 [data-reduced-motion='true'] *,

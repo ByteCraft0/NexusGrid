@@ -5,11 +5,17 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, XCircle } from 'lucide-react';
 import { api } from '../api/client';
 import { useTheme } from '../app/themeHooks';
+import { useReportRouteLoading } from '../app/navigationLoadingHooks';
 import type { TaskStatus } from '../types/api';
-import { Badge, Button, Card, ProgressBar } from '../components/UI';
+import { Badge, Button, Odometer, ProgressBar, StatusIndicator } from '../components/UI';
+import { ActionControl } from '../components/controls/ControlSystem';
 import { stateToTone } from '../components/uiTone';
-import { Drawer, ErrorState, LoadingSkeleton } from '../components/Overlay';
+import { Drawer, ErrorState } from '../components/Overlay';
+import { JobDetailsSkeleton } from '../components/PageSkeletons';
 import { useToast } from '../components/toastHooks';
+import { LiveTaskVisualization } from '../components/LiveTaskVisualization';
+import { CopyButton } from '../components/CopyButton';
+import { TechnicalTooltip } from '../components/TechnicalTooltip';
 
 export const JobDetailsPage: React.FC = () => {
   const { jobId = '' } = useParams();
@@ -57,7 +63,9 @@ export const JobDetailsPage: React.FC = () => {
     return null;
   }, [jobQuery.data]);
 
-  if (jobQuery.isLoading) return <LoadingSkeleton rows={6} />;
+  useReportRouteLoading(jobQuery.isLoading, `job-details-${jobId}`, 'Retrieving execution details');
+
+  if (jobQuery.isLoading) return <JobDetailsSkeleton />;
   if (jobQuery.isError) {
     return <ErrorState message={(jobQuery.error as Error).message} onRetry={() => void jobQuery.refetch()} />;
   }
@@ -65,138 +73,155 @@ export const JobDetailsPage: React.FC = () => {
   const job = jobQuery.data!;
   const isTerminal = job.state === 'completed' || job.state === 'failed' || job.state === 'cancelled';
   const retries = Math.max(0, job.progress.totalAttempts - job.progress.totalTasks);
+  const progressPct =
+    job.progress.totalTasks > 0
+      ? Math.round((job.progress.completedTasks / job.progress.totalTasks) * 100)
+      : 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '26px' }}>
+      <div data-route-section style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '10px' }}>
         <Link to="/app/jobs" state={{ selectedJobId: job.jobId }}>
-          <Button size="sm" variant="secondary">
-            <ArrowLeft size={14} /> Back to Jobs
-          </Button>
+          <ActionControl variant="underline-action" size="sm" icon={<ArrowLeft size={14} />}>
+            Back to Jobs
+          </ActionControl>
         </Link>
 
-        <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-          <Badge tone={stateToTone(job.state)}>
+        <div style={{ display: 'flex', gap: '12px', alignItems: 'center' }}>
+          <StatusIndicator tone={stateToTone(job.state)}>
             {isTerminal ? `TERMINAL · ${job.state.toUpperCase()}` : job.state.toUpperCase()}
-          </Badge>
+          </StatusIndicator>
           {!isTerminal && (
-            <Button
+            <ActionControl
               size="sm"
-              variant="danger"
+              variant="destructive"
               disabled={cancelMutation.isPending}
+              icon={<XCircle size={13} />}
               onClick={() => cancelMutation.mutate()}
             >
-              <XCircle size={13} /> Cancel Job
-            </Button>
+              Cancel Job
+            </ActionControl>
           )}
         </div>
       </div>
 
-      {/* Header Summary Card (shared-element target from JobsPage) */}
+      {/* Open-canvas Header Summary (shared-element target from JobsPage) */}
       <div style={{ position: 'relative' }}>
         <motion.div
           layoutId={reducedMotion ? undefined : `job-summary-bg-${job.jobId}`}
-          transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}
-          className="tech-frame tech-brackets"
+          transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
           style={{
             position: 'absolute',
-            inset: 0,
+            inset: '-8px -12px',
+            borderRadius: 'var(--radius-md)',
+            backgroundColor: 'color-mix(in srgb, var(--bg-surface) 38%, transparent)',
+            borderBottom: '1px solid var(--border-subtle)',
             pointerEvents: 'none',
             zIndex: 0,
           }}
         />
         <motion.div
-          initial={reducedMotion ? false : { opacity: 0, y: 4 }}
+          initial={reducedMotion ? false : { opacity: 0, y: 6 }}
           animate={{ opacity: 1, y: 0 }}
-          transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
-          style={{ position: 'relative', zIndex: 1, padding: '16px' }}
+          transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
+          style={{ position: 'relative', zIndex: 1, paddingBottom: '20px', display: 'flex', flexDirection: 'column', gap: '20px' }}
         >
-        <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: '16px', marginBottom: '16px' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'flex-end', gap: '20px' }}>
+            <div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
+                <Badge tone="primary">CLIENT-OWNED JOB</Badge>
+                <Badge tone={stateToTone(job.state)}>{job.state}</Badge>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                <h1 className="font-display" style={{ fontSize: 'clamp(26px, 3vw, 38px)', fontWeight: 700, letterSpacing: '-0.025em' }}>
+                  {job.jobId}
+                </h1>
+                <CopyButton value={job.jobId} label="Copy ID" compact />
+              </div>
+              <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                <TechnicalTooltip term="Idempotency key">
+                  <span>request_id: {job.requestId}</span>
+                </TechnicalTooltip>
+                {job.requestId && <CopyButton value={job.requestId} label="Copy request_id" compact />}
+                <span>· Submitted {job.createdAt ?? '—'}</span>
+                {job.completedAt ? <span>· Completed {job.completedAt}</span> : null}
+              </div>
+            </div>
+
+            <div style={{ textAlign: 'right' }}>
+              <div className="font-mono" style={{ fontSize: '11px', letterSpacing: '0.06em', color: 'var(--text-subtle)' }}>
+                {job.primeCount !== undefined ? (
+                  <TechnicalTooltip term="Accepted aggregate">ACCEPTED AGGREGATE</TechnicalTooltip>
+                ) : (
+                  'JOB STATUS'
+                )}
+              </div>
+              <div className="font-display tabular-nums" style={{ fontSize: 'clamp(26px, 3vw, 38px)', fontWeight: 700, color: 'var(--accent-primary)', lineHeight: 1.1 }}>
+                {job.primeCount !== undefined ? (
+                  <>
+                    <Odometer value={job.primeCount} /> primes
+                  </>
+                ) : job.failure ? (
+                  job.failure.code
+                ) : (
+                  `${job.progress.completedTasks} / ${job.progress.totalTasks} tasks`
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="dash-metric-strip" style={{ borderTop: '1px solid var(--border-subtle)', paddingTop: '16px' }}>
+            <div className="dash-metric-cell">
+              <span className="font-mono dash-metric-label">WORKLOAD</span>
+              <span className="font-mono" style={{ fontSize: '15px', fontWeight: 600 }}>{job.workload}</span>
+            </div>
+            <div className="dash-metric-cell">
+              <span className="font-mono dash-metric-label">RANGE</span>
+              <span className="font-mono" style={{ fontSize: '15px', fontWeight: 600 }}>
+                {job.rangeStart !== undefined && job.rangeEnd !== undefined
+                  ? `${job.rangeStart.toLocaleString()} → ${job.rangeEnd.toLocaleString()}`
+                  : '—'}
+              </span>
+            </div>
+            <div className="dash-metric-cell">
+              <span className="font-mono dash-metric-label">CHUNK SIZE</span>
+              <span className="font-mono" style={{ fontSize: '15px', fontWeight: 600 }}>
+                {job.chunkSize ? `${job.chunkSize.toLocaleString()} (${job.progress.totalTasks} tasks)` : '—'}
+              </span>
+            </div>
+            <div className="dash-metric-cell">
+              <span className="font-mono dash-metric-label">ATTEMPTS / RETRIES</span>
+              <span className="font-mono" style={{ fontSize: '15px', fontWeight: 600 }}>
+                {job.progress.totalAttempts} total ({retries} extra)
+              </span>
+            </div>
+          </div>
+
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '6px' }}>
-              <Badge tone="primary">CLIENT-OWNED JOB</Badge>
-              <Badge tone={stateToTone(job.state)}>{job.state}</Badge>
+            <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '8px' }} className="font-mono">
+              <span style={{ color: 'var(--text-muted)' }}>
+                EXECUTION JOURNEY · {job.progress.completedTasks} / {job.progress.totalTasks} TASKS ACCEPTED
+              </span>
+              <span style={{ color: 'var(--accent-primary)', fontWeight: 600 }}>{progressPct}%</span>
             </div>
-            <h1
-              className="font-display"
-              style={{ fontSize: '26px', fontWeight: 700 }}
-            >
-              {job.jobId}
-            </h1>
-            <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '4px' }}>
-              request_id: {job.requestId} · Submitted {job.createdAt ?? '—'}
-              {job.completedAt ? ` · Completed ${job.completedAt}` : ''}
-            </div>
+            <ProgressBar
+              value={job.progress.completedTasks}
+              max={Math.max(1, job.progress.totalTasks)}
+              tone={job.state === 'failed' ? 'error' : 'primary'}
+            />
           </div>
-
-          <div style={{ textAlign: 'right' }}>
-            <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-              {job.primeCount !== undefined ? 'ACCEPTED AGGREGATE' : 'JOB STATUS'}
-            </div>
-            <div className="font-display tabular-nums" style={{ fontSize: '26px', fontWeight: 700, color: 'var(--accent-primary)' }}>
-              {job.primeCount !== undefined
-                ? `${job.primeCount.toLocaleString()} primes`
-                : job.failure
-                  ? job.failure.code
-                  : `${job.progress.completedTasks} / ${job.progress.totalTasks} tasks`}
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '10px', marginBottom: '16px' }}>
-          <div style={{ padding: '10px', border: '1px solid var(--border-subtle)', borderRadius: '4px' }}>
-            <div className="font-mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>WORKLOAD</div>
-            <div className="font-mono" style={{ fontSize: '13px', marginTop: '2px' }}>{job.workload}</div>
-          </div>
-          <div style={{ padding: '10px', border: '1px solid var(--border-subtle)', borderRadius: '4px' }}>
-            <div className="font-mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>RANGE</div>
-            <div className="font-mono" style={{ fontSize: '13px', marginTop: '2px' }}>
-              {job.rangeStart !== undefined && job.rangeEnd !== undefined
-                ? `${job.rangeStart.toLocaleString()} → ${job.rangeEnd.toLocaleString()}`
-                : '—'}
-            </div>
-          </div>
-          <div style={{ padding: '10px', border: '1px solid var(--border-subtle)', borderRadius: '4px' }}>
-            <div className="font-mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>CHUNK SIZE</div>
-            <div className="font-mono" style={{ fontSize: '13px', marginTop: '2px' }}>
-              {job.chunkSize ? `${job.chunkSize.toLocaleString()} (${job.progress.totalTasks} tasks)` : '—'}
-            </div>
-          </div>
-          <div style={{ padding: '10px', border: '1px solid var(--border-subtle)', borderRadius: '4px' }}>
-            <div className="font-mono" style={{ fontSize: '10px', color: 'var(--text-muted)' }}>ATTEMPTS / RETRIES</div>
-            <div className="font-mono" style={{ fontSize: '13px', marginTop: '2px' }}>
-              {job.progress.totalAttempts} total ({retries} extra)
-            </div>
-          </div>
-        </div>
-
-        <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', marginBottom: '6px' }} className="font-mono">
-          <span style={{ color: 'var(--text-muted)' }}>
-            OVERALL PROGRESS · {job.progress.completedTasks} / {job.progress.totalTasks} TASKS ACCEPTED
-          </span>
-          <span style={{ color: 'var(--accent-primary)' }}>
-            {job.progress.totalTasks > 0
-              ? Math.round((job.progress.completedTasks / job.progress.totalTasks) * 100)
-              : 0}%
-          </span>
-        </div>
-        <ProgressBar
-          value={job.progress.completedTasks}
-          max={Math.max(1, job.progress.totalTasks)}
-          tone={job.state === 'failed' ? 'error' : 'primary'}
-        />
         </motion.div>
       </div>
 
       {/* Signature Failed-Attempt vs. Recovered-Attempt Comparison (only when real history exists) */}
       {recoveredComparison && (
-        <Card>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+        <section className="dash-section" data-route-section>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'baseline', gap: '10px', marginBottom: '16px' }}>
             <div>
               <div className="font-mono" style={{ fontSize: '11px', color: 'var(--status-warning)' }}>
-                LEASE EXPIRY & RECOVERY COMPARISON · {recoveredComparison.task.taskId}
+                LEASE EXPIRY &amp; RECOVERY COMPARISON · {recoveredComparison.task.taskId}
               </div>
-              <h2 className="font-display" style={{ fontSize: '18px', fontWeight: 600 }}>
+              <h2 className="dash-section-title" style={{ marginTop: '4px' }}>
                 Original Failed Attempt vs. Recovered Attempt
               </h2>
             </div>
@@ -207,15 +232,15 @@ export const JobDetailsPage: React.FC = () => {
             )}
           </div>
 
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '12px' }}>
-            <div style={{ padding: '14px', borderRadius: '4px', border: '1px solid rgba(239, 68, 68, 0.5)', backgroundColor: 'var(--bg-canvas)' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: '24px' }}>
+            <div style={{ paddingLeft: '16px', borderLeft: '3px solid var(--status-error)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span className="font-mono" style={{ fontSize: '12px', fontWeight: 600 }}>
+                <span className="font-mono" style={{ fontSize: '12.5px', fontWeight: 600 }}>
                   Attempt #{recoveredComparison.failed.attemptNumber} · {recoveredComparison.failed.workerId}
                 </span>
                 <Badge tone="error">{recoveredComparison.failed.state.toUpperCase()}</Badge>
               </div>
-              <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '20px' }}>
+              <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '21px' }}>
                 <div>Assigned: {recoveredComparison.failed.createdAt ?? '—'}</div>
                 <div>Lease Expired: {recoveredComparison.failed.leaseExpiresAt ?? '—'}</div>
                 <div>Reason: {recoveredComparison.failed.failure?.code ?? recoveredComparison.failed.state}</div>
@@ -223,74 +248,69 @@ export const JobDetailsPage: React.FC = () => {
               </div>
             </div>
 
-            <div style={{ padding: '14px', borderRadius: '4px', border: '1px solid rgba(16, 185, 129, 0.5)', backgroundColor: 'var(--bg-canvas)' }}>
+            <div style={{ paddingLeft: '16px', borderLeft: '3px solid var(--status-success)' }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '8px' }}>
-                <span className="font-mono" style={{ fontSize: '12px', fontWeight: 600 }}>
+                <span className="font-mono" style={{ fontSize: '12.5px', fontWeight: 600 }}>
                   Attempt #{recoveredComparison.recovered.attemptNumber} · {recoveredComparison.recovered.workerId}
                 </span>
                 <Badge tone="success">RECOVERED · DONE</Badge>
               </div>
-              <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '20px' }}>
+              <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '21px' }}>
                 <div>Re-leased: {recoveredComparison.recovered.createdAt ?? '—'}</div>
                 <div>Completed: {recoveredComparison.recovered.completedAt ?? '—'}</div>
                 <div>Accepted Output: {recoveredComparison.recovered.primeCount?.toLocaleString() ?? '—'} primes</div>
               </div>
             </div>
           </div>
-        </Card>
+        </section>
       )}
 
-      {/* Tasks & Attempts Table */}
-      <Card>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
-          <h2 className="font-display" style={{ fontSize: '16px', fontWeight: 600 }}>
-            Tasks & Attempts
-          </h2>
+      <LiveTaskVisualization job={job} onInspectTask={setInspectedTask} />
+
+      {/* Minimal Borderless Tasks & Attempts Table */}
+      <section className="dash-section" data-route-section>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
+          <h2 className="dash-section-title">Tasks &amp; Attempts</h2>
           <span className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
             Click row to inspect attempt history
           </span>
         </div>
 
-        <div style={{ overflowX: 'auto' }}>
-          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+        <div className="dash-ledger-wrap">
+          <table className="dash-ledger-table">
             <thead>
-              <tr className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', textAlign: 'left', borderBottom: '1px solid var(--border-primary)' }}>
-                <th style={{ padding: '8px' }}>TASK</th>
-                <th style={{ padding: '8px' }}>RANGE</th>
-                <th style={{ padding: '8px' }}>WORKER</th>
-                <th style={{ padding: '8px' }}>ATTEMPTS</th>
-                <th style={{ padding: '8px' }}>RESULT</th>
-                <th style={{ padding: '8px' }}>STATE</th>
+              <tr>
+                <th>Task</th>
+                <th>Range</th>
+                <th>Worker</th>
+                <th>Attempts</th>
+                <th>Result</th>
+                <th>State</th>
               </tr>
             </thead>
             <tbody>
               {job.tasks.map((t) => (
                 <tr
                   key={t.taskId}
+                  className={inspectedTask?.taskId === t.taskId ? 'selected' : ''}
                   onClick={() => setInspectedTask(t)}
-                  style={{
-                    borderBottom: '1px solid var(--border-subtle)',
-                    cursor: 'pointer',
-                    backgroundColor: inspectedTask?.taskId === t.taskId ? 'var(--bg-elevated)' : 'transparent',
-                  }}
+                  style={{ cursor: 'pointer' }}
                 >
-                  <td className="font-mono" style={{ padding: '10px 8px', color: 'var(--accent-primary)' }}>
-                    {t.taskId}
-                  </td>
-                  <td className="font-mono" style={{ padding: '10px 8px' }}>
+                  <td className="font-mono" style={{ color: 'var(--accent-primary)' }}>{t.taskId}</td>
+                  <td className="font-mono">
                     {t.rangeStart !== undefined && t.rangeEnd !== undefined
                       ? `${t.rangeStart.toLocaleString()}..${t.rangeEnd.toLocaleString()}`
                       : '—'}
                   </td>
-                  <td className="font-mono" style={{ padding: '10px 8px' }}>{t.workerId || '—'}</td>
-                  <td className="font-mono" style={{ padding: '10px 8px' }}>
+                  <td className="font-mono">{t.workerId || '—'}</td>
+                  <td className="font-mono">
                     {t.attemptCount}
                     {t.attemptCount > 1 ? ` (${t.attemptCount - 1} retry)` : ''}
                   </td>
-                  <td className="font-mono" style={{ padding: '10px 8px' }}>
+                  <td className="font-mono">
                     {t.primeCount !== undefined ? t.primeCount.toLocaleString() : '—'}
                   </td>
-                  <td style={{ padding: '10px 8px' }}>
+                  <td>
                     <Badge tone={stateToTone(t.state)}>{t.state}</Badge>
                   </td>
                 </tr>
@@ -300,7 +320,7 @@ export const JobDetailsPage: React.FC = () => {
         </div>
 
         {(taskOffset > 0 || job.tasksTruncated) && (
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '12px' }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '8px', marginTop: '14px' }}>
             <Button size="sm" variant="secondary" disabled={taskOffset === 0} onClick={() => setTaskOffset((o) => Math.max(0, o - 50))}>
               Prev Tasks
             </Button>
@@ -309,7 +329,7 @@ export const JobDetailsPage: React.FC = () => {
             </Button>
           </div>
         )}
-      </Card>
+      </section>
 
       {/* Task Inspection Drawer */}
       <Drawer
@@ -339,19 +359,17 @@ export const JobDetailsPage: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '8px' }}>
+            <div style={{ paddingTop: '14px', borderTop: '1px solid var(--border-subtle)' }}>
+              <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '10px' }}>
                 ATTEMPT HISTORY ({inspectedTask.attempts.length})
               </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 {inspectedTask.attempts.map((a) => (
                   <div
                     key={a.attemptId}
                     style={{
-                      padding: '10px 12px',
-                      border: '1px solid var(--border-primary)',
-                      borderRadius: '4px',
-                      backgroundColor: 'var(--bg-canvas)',
+                      paddingLeft: '12px',
+                      borderLeft: `2px solid ${a.state === 'completed' ? 'var(--status-success)' : a.state === 'expired' || a.state === 'failed' ? 'var(--status-error)' : 'var(--border-primary)'}`,
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '4px' }}>

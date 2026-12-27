@@ -1,13 +1,18 @@
 import React, { useState } from 'react';
 import { useOutletContext } from 'react-router-dom';
+import { AnimatePresence, motion } from 'motion/react';
 import { useQuery } from '@tanstack/react-query';
-import { Search } from 'lucide-react';
+import { ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { api } from '../api/client';
 import { useTheme } from '../app/themeHooks';
+import { useReportRouteLoading } from '../app/navigationLoadingHooks';
 import type { ControllerInfo } from '../types/api';
-import { Badge, Button, Card, Select } from '../components/UI';
+import { Badge, Button, Select, StatusIndicator } from '../components/UI';
+import { SegmentedCapsule } from '../components/controls/ControlSystem';
+import { PageHeader } from '../components/DashboardPrimitives';
 import { stateToTone } from '../components/uiTone';
-import { EmptyState, ErrorState, LoadingSkeleton } from '../components/Overlay';
+import { EmptyState, ErrorState } from '../components/Overlay';
+import { EventsSkeleton } from '../components/PageSkeletons';
 
 interface OutletCtx {
   controllerInfo?: ControllerInfo;
@@ -17,12 +22,13 @@ const PAGE_SIZE = 20;
 
 export const EventsPage: React.FC = () => {
   const { controllerInfo } = useOutletContext<OutletCtx>();
-  const { refreshIntervalMs } = useTheme();
+  const { refreshIntervalMs, reducedMotion } = useTheme();
   const [scope, setScope] = useState<'client' | 'cluster'>('client');
   const [search, setSearch] = useState('');
   const [severity, setSeverity] = useState('all');
   const [eventType, setEventType] = useState('');
   const [offset, setOffset] = useState(0);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   const canCluster = Boolean(controllerInfo?.hasObserverIdentity);
   const effectiveScope = scope === 'cluster' && canCluster ? 'cluster' : 'client';
@@ -38,48 +44,48 @@ export const EventsPage: React.FC = () => {
     refetchInterval: () => (document.visibilityState === 'visible' ? refreshIntervalMs : false),
   });
 
+  useReportRouteLoading(eventsQuery.isLoading, 'events-data', 'Loading event stream');
+
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <h1 className="sr-only">Events &amp; Activity</h1>
-      <Card style={{ padding: '12px 16px', display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-        <div style={{ fontSize: '13px', display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
-          <span>Displays persisted records</span>
-          <Badge tone="success">AUTHORITATIVE</Badge>
-          <span>and computed summaries</span>
-          <Badge tone="primary">DERIVED</Badge>
-          <span style={{ color: 'var(--text-muted)' }}>· Not a complete security audit-log archive.</span>
-        </div>
-
-        {canCluster && (
-          <div style={{ display: 'flex', gap: '6px' }}>
-            <Button size="sm" variant={effectiveScope === 'client' ? 'primary' : 'secondary'} onClick={() => { setScope('client'); setOffset(0); }}>
-              Client Scope
-            </Button>
-            <Button size="sm" variant={effectiveScope === 'cluster' ? 'primary' : 'secondary'} onClick={() => { setScope('cluster'); setOffset(0); }}>
-              Observer Cluster Scope
-            </Button>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <PageHeader
+        eyebrow="CHRONOLOGICAL LEDGER"
+        title="Events &"
+        accent="Activity"
+        subtitle="Persisted authoritative records alongside computed derived summaries. Not a complete security audit-log archive."
+        actions={
+          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', flexWrap: 'wrap' }}>
+            <StatusIndicator tone="success">AUTHORITATIVE</StatusIndicator>
+            <StatusIndicator tone="primary">DERIVED</StatusIndicator>
+            {canCluster && (
+              <SegmentedCapsule
+                id="events-scope"
+                ariaLabel="Event scope"
+                value={effectiveScope}
+                onChange={(next) => {
+                  setScope(next);
+                  setOffset(0);
+                }}
+                options={[
+                  { key: 'client', label: 'Client Scope' },
+                  { key: 'cluster', label: 'Observer Cluster Scope' },
+                ]}
+              />
+            )}
           </div>
-        )}
-      </Card>
+        }
+      />
 
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '10px' }}>
-        <div style={{ position: 'relative' }}>
-          <Search size={14} style={{ position: 'absolute', left: '10px', top: '11px', color: 'var(--text-muted)' }} />
+      <div data-route-section style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: '16px', alignItems: 'end' }}>
+        <div className="nx-field-control-wrap" style={{ position: 'relative' }}>
+          <Search size={14} style={{ position: 'absolute', left: '2px', top: '11px', color: 'var(--text-muted)' }} />
           <input
             aria-label="Search job ID, task, or worker"
             placeholder="Search job ID, task, worker..."
             value={search}
             onChange={(e) => { setSearch(e.target.value); setOffset(0); }}
-            style={{
-              width: '100%',
-              height: '36px',
-              padding: '0 10px 0 32px',
-              borderRadius: '4px',
-              border: '1px solid var(--border-primary)',
-              backgroundColor: 'var(--bg-surface)',
-              color: 'var(--text-primary)',
-              fontSize: '13px',
-            }}
+            className="nx-field-input"
+            style={{ paddingLeft: '24px' }}
           />
         </div>
         <Select value={severity} onChange={(e) => { setSeverity(e.target.value); setOffset(0); }} aria-label="Filter by severity">
@@ -103,36 +109,117 @@ export const EventsPage: React.FC = () => {
       </div>
 
       {eventsQuery.isLoading ? (
-        <LoadingSkeleton rows={5} />
+        <EventsSkeleton rows={5} />
       ) : eventsQuery.isError ? (
         <ErrorState message={(eventsQuery.error as Error).message} onRetry={() => void eventsQuery.refetch()} />
       ) : (eventsQuery.data?.events.length ?? 0) === 0 ? (
         <EmptyState title="No matching events" description="No activity records match the current filters." />
       ) : (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-          {eventsQuery.data!.events.map((ev) => (
-            <Card key={ev.eventId} style={{ padding: '12px 14px' }}>
-              <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
-                  <Badge tone={stateToTone(ev.severity)}>{ev.eventType.replace(/_/g, ' ')}</Badge>
-                  <span style={{ fontSize: '13px', fontWeight: 500 }}>{ev.summary}</span>
-                </div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Badge tone={stateToTone(ev.source)}>{ev.source}</Badge>
-                  <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    {ev.timestamp ?? '—'}
-                  </span>
-                </div>
-              </div>
-              {ev.detail && (
-                <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px' }}>
-                  {ev.detail}
-                </div>
-              )}
-            </Card>
-          ))}
+        <div
+          data-route-section
+          style={{
+            position: 'relative',
+            paddingLeft: '22px',
+            borderLeft: '1px solid var(--border-primary)',
+            display: 'flex',
+            flexDirection: 'column',
+          }}
+        >
+          {eventsQuery.data!.events.map((ev) => {
+            const isOpen = expandedId === ev.eventId;
+            return (
+              <div
+                key={ev.eventId}
+                style={{
+                  position: 'relative',
+                  padding: '14px 0',
+                  borderBottom: '1px solid var(--border-subtle)',
+                }}
+              >
+                {/* Timeline node dot */}
+                <span
+                  aria-hidden="true"
+                  style={{
+                    position: 'absolute',
+                    left: '-27px',
+                    top: '20px',
+                    width: '9px',
+                    height: '9px',
+                    borderRadius: '9999px',
+                    backgroundColor:
+                      ev.severity === 'error'
+                        ? 'var(--status-error)'
+                        : ev.severity === 'warning'
+                          ? 'var(--status-warning)'
+                          : 'var(--accent-primary)',
+                    border: '2px solid var(--bg-canvas)',
+                  }}
+                />
 
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '8px' }}>
+                <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '8px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
+                    <StatusIndicator tone={stateToTone(ev.severity)}>{ev.eventType.replace(/_/g, ' ')}</StatusIndicator>
+                    <span style={{ fontSize: '14px', fontWeight: 500 }}>{ev.summary}</span>
+                  </div>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                    <Badge tone={stateToTone(ev.source)}>{ev.source}</Badge>
+                    <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      {ev.timestamp ?? '—'}
+                    </span>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      aria-expanded={isOpen}
+                      aria-label={isOpen ? 'Collapse event details' : 'Expand event details'}
+                      onClick={() => setExpandedId(isOpen ? null : ev.eventId)}
+                      style={{ height: '26px', padding: '0 6px' }}
+                    >
+                      {isOpen ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+                    </Button>
+                  </div>
+                </div>
+                {ev.detail && (
+                  <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', marginTop: '6px' }}>
+                    {ev.detail}
+                  </div>
+                )}
+                <AnimatePresence initial={false}>
+                  {isOpen && (
+                    <motion.div
+                      initial={reducedMotion ? false : { opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: 'auto' }}
+                      exit={reducedMotion ? undefined : { opacity: 0, height: 0 }}
+                      transition={{ duration: reducedMotion ? 0 : 0.18, ease: [0.22, 1, 0.36, 1] }}
+                      style={{ overflow: 'hidden' }}
+                    >
+                      <div
+                        className="font-mono"
+                        style={{
+                          marginTop: '10px',
+                          padding: '10px 14px',
+                          borderLeft: '2px solid var(--accent-primary)',
+                          backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 55%, transparent)',
+                          fontSize: '11.5px',
+                          color: 'var(--text-muted)',
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          gap: '16px',
+                        }}
+                      >
+                        <span>event_id: {ev.eventId}</span>
+                        <span>source: {ev.source}</span>
+                        <span>severity: {ev.severity}</span>
+                        {ev.jobId && <span>job: {ev.jobId}</span>}
+                        {ev.workerId && <span>worker: {ev.workerId}</span>}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+            );
+          })}
+
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '14px' }}>
             <span className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)' }}>
               Total: {eventsQuery.data!.totalCount}
             </span>

@@ -1,0 +1,725 @@
+/* ==========================================================================
+   NexusGrid — Typed Interactive Control System (Variants 01 – 12)
+   Visible, deliberate hover/press mechanics, focus-safe wrappers, and
+   theme-tuned surfaces for both dark and light modes.
+   ========================================================================== */
+
+.nx-ctrl {
+  --nx-ripple-color: rgba(45, 212, 191, 0.35);
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  border: none;
+  background: transparent;
+  color: var(--text-primary);
+  padding: 0;
+  text-decoration: none;
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 180ms var(--ease-out),
+    opacity 150ms var(--ease-out);
+}
+
+.nx-ctrl:disabled,
+.nx-ctrl[aria-disabled='true'] {
+  cursor: not-allowed;
+  opacity: 0.48;
+  pointer-events: none;
+}
+
+.nx-ctrl:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+/* Click ripple element */
+.nx-ctrl-ripple {
+  position: absolute;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: var(--nx-ripple-color);
+  transform: translate(-50%, -50%) scale(0);
+  animation: nx-ripple-expand 520ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  z-index: 0;
+}
+
+@keyframes nx-ripple-expand {
+  0% {
+    transform: translate(-50%, -50%) scale(0);
+    opacity: 0.7;
+  }
+  100% {
+    transform: translate(-50%, -50%) scale(2.6);
+    opacity: 0;
+  }
+}
+
+.nx-ctrl-inner {
+  position: relative;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+}
+
+/* --------------------------------------------------------------------------
+   Variant 01 — Capsule Primary Action
+   Elongated capsule + circular trailing arrow, magnetic lift, rotating arrow
+   -------------------------------------------------------------------------- */
+.nx-v-capsule-primary {
+  height: 38px;
+  padding: 4px 6px 4px 18px;
+  border-radius: 9999px;
+  background-color: var(--accent-primary);
+  color: var(--accent-on-primary);
+  font-weight: 600;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent-primary) 32%, transparent);
+  overflow: hidden;
+}
+
+.nx-v-capsule-primary.nx-size-sm {
+  height: 32px;
+  padding: 3px 5px 3px 14px;
+  font-size: 12px;
+}
+
+.nx-v-capsule-primary.nx-size-lg {
+  height: 44px;
+  padding: 5px 6px 5px 22px;
+  font-size: 14px;
+}
+
+.nx-v-capsule-primary::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle 90px at var(--mx, 50%) var(--my, 50%),
+    rgba(255, 255, 255, 0.28),
+    transparent 70%
+  );
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out);
+  z-index: 1;
+}
+
+.nx-v-capsule-primary:hover {
+  transform: translateY(-2px);
+  background-color: var(--accent-primary-hover);
+  box-shadow: 0 8px 24px color-mix(in srgb, var(--accent-primary) 42%, transparent);
+}
+
+.nx-v-capsule-primary:hover::before {
+  opacity: 1;
+}
+
+.nx-v-capsule-primary:active {
+  transform: translateY(0) scale(0.96);
+}
+
+.nx-capsule-arrow-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background-color: color-mix(in srgb, var(--accent-on-primary) 16%, transparent);
+  color: var(--accent-on-primary);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), background-color 200ms var(--ease-out);
+}
+
+.nx-size-sm .nx-capsule-arrow-badge {
+  width: 24px;
+  height: 24px;
+}
+
+.nx-v-capsule-primary:hover .nx-capsule-arrow-badge {
+  transform: rotate(-45deg) scale(1.08);
+  background-color: color-mix(in srgb, var(--accent-on-primary) 26%, transparent);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 02 — Chamfered Technical Button
+   Diagonally cut corners with focus-safe outer wrapper, diagonal sweep, fill
+   -------------------------------------------------------------------------- */
+.nx-v-chamfered {
+  padding: 2px;
+  border-radius: 4px;
+}
+
+.nx-chamfered-surface {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 18px;
+  font-weight: 600;
+  color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 10%, var(--bg-surface));
+  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
+  overflow: hidden;
+  transition:
+    color 220ms var(--ease-out),
+    background-color 220ms var(--ease-out),
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.nx-v-chamfered.nx-size-sm .nx-chamfered-surface {
+  height: 30px;
+  padding: 0 14px;
+  font-size: 12px;
+}
+
+.nx-chamfered-surface::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--accent-primary);
+  transform: translateX(-104%) skewX(-18deg);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 0;
+}
+
+.nx-chamfered-surface::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -60%;
+  width: 45%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.38), transparent);
+  transform: skewX(-22deg);
+  transition: left 420ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 1;
+}
+
+.nx-v-chamfered:hover .nx-chamfered-surface {
+  color: var(--accent-on-primary);
+  transform: translateY(-1px);
+}
+
+.nx-v-chamfered:hover .nx-chamfered-surface::before {
+  transform: translateX(0) skewX(0);
+}
+
+.nx-v-chamfered:hover .nx-chamfered-surface::after {
+  left: 125%;
+}
+
+.nx-v-chamfered:active .nx-chamfered-surface {
+  transform: scale(0.96);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 03 — Circular Icon Control
+   True circle, animated icon rotation, expanding fill, spring press
+   -------------------------------------------------------------------------- */
+.nx-v-circle-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-primary);
+  background-color: var(--bg-surface);
+  color: var(--text-muted);
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.nx-v-circle-icon.nx-size-sm {
+  width: 30px;
+  height: 30px;
+}
+
+.nx-v-circle-icon::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: var(--accent-primary-container);
+  transform: scale(0);
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 0;
+}
+
+.nx-v-circle-icon:hover {
+  color: var(--accent-primary);
+  border-color: var(--accent-primary);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+
+.nx-v-circle-icon:hover::before {
+  transform: scale(1);
+}
+
+.nx-v-circle-icon:hover .nx-ctrl-icon {
+  transform: rotate(90deg);
+}
+
+.nx-v-circle-icon.nx-spin-active .nx-ctrl-icon {
+  animation: nx-spin-once 600ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes nx-spin-once {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+@keyframes nx-spin-loop {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.nx-spin-loop {
+  animation: nx-spin-loop 800ms linear infinite;
+}
+
+.nx-v-circle-icon:active {
+  transform: scale(0.92);
+}
+
+.nx-ctrl-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 04 — Corner-Bracket Control
+   Open surface, architectural corner brackets, expanding brackets + subtle reveal
+   -------------------------------------------------------------------------- */
+.nx-v-corner-bracket {
+  height: 32px;
+  padding: 0 12px;
+  border-radius: 2px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  background-color: transparent;
+}
+
+.nx-v-corner-bracket::before,
+.nx-v-corner-bracket::after,
+.nx-bracket-tr,
+.nx-bracket-bl {
+  content: '';
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  border-color: var(--accent-primary);
+  border-style: solid;
+  pointer-events: none;
+  transition: width 220ms cubic-bezier(0.22, 1, 0.36, 1), height 220ms cubic-bezier(0.22, 1, 0.36, 1), border-color 180ms;
+}
+
+.nx-v-corner-bracket::before {
+  top: 0;
+  left: 0;
+  border-width: 1.5px 0 0 1.5px;
+}
+
+.nx-v-corner-bracket::after {
+  bottom: 0;
+  right: 0;
+  border-width: 0 1.5px 1.5px 0;
+}
+
+.nx-bracket-tr {
+  top: 0;
+  right: 0;
+  border-width: 1.5px 1.5px 0 0;
+}
+
+.nx-bracket-bl {
+  bottom: 0;
+  left: 0;
+  border-width: 0 0 1.5px 1.5px;
+}
+
+.nx-v-corner-bracket:hover {
+  color: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--accent-primary) 10%, transparent);
+}
+
+.nx-v-corner-bracket:hover::before,
+.nx-v-corner-bracket:hover::after,
+.nx-v-corner-bracket:hover .nx-bracket-tr,
+.nx-v-corner-bracket:hover .nx-bracket-bl {
+  width: 13px;
+  height: 13px;
+}
+
+.nx-v-corner-bracket:active {
+  transform: scale(0.96);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 05 — Underline Action
+   Borderless text action, animated underline drawing, directional arrow move
+   -------------------------------------------------------------------------- */
+.nx-v-underline-action {
+  height: 28px;
+  padding: 2px 2px;
+  color: var(--accent-primary);
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.nx-v-underline-action::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 2px;
+  height: 1.5px;
+  background-color: var(--accent-primary);
+  transform: scaleX(0.28);
+  transform-origin: left center;
+  opacity: 0.55;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1), opacity 180ms;
+}
+
+.nx-v-underline-action:hover {
+  color: var(--accent-primary-hover);
+}
+
+.nx-v-underline-action:hover::after {
+  transform: scaleX(1);
+  opacity: 1;
+}
+
+.nx-v-underline-action:hover .nx-ctrl-arrow {
+  transform: translateX(4px);
+}
+
+.nx-ctrl-arrow {
+  display: inline-flex;
+  align-items: center;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 06 — Split Capsule
+   Capsule body + distinct circular arrow section, expanding fill, sliding content
+   -------------------------------------------------------------------------- */
+.nx-v-split-capsule {
+  height: 38px;
+  padding: 3px 4px 3px 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  font-weight: 500;
+  overflow: hidden;
+  box-shadow: var(--shadow-sm);
+}
+
+.nx-v-split-capsule::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--accent-primary);
+  transform: translateX(-101%);
+  transition: transform 280ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 0;
+}
+
+.nx-split-orb {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  background-color: var(--accent-primary-container);
+  color: var(--accent-primary);
+  transition:
+    transform 240ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 220ms var(--ease-out),
+    color 220ms var(--ease-out);
+}
+
+.nx-v-split-capsule:hover {
+  border-color: var(--accent-primary);
+  color: var(--accent-on-primary);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-md);
+}
+
+.nx-v-split-capsule:hover::before {
+  transform: translateX(0);
+}
+
+.nx-v-split-capsule:hover .nx-split-orb {
+  background-color: var(--accent-on-primary);
+  color: var(--accent-primary);
+  transform: translateX(2px) rotate(12deg);
+}
+
+.nx-v-split-capsule:active {
+  transform: scale(0.97);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 07 — Diamond Icon Control
+   Rotated 45deg geometric frame, inner icon counter-rotated so it stays upright
+   -------------------------------------------------------------------------- */
+.nx-v-diamond-icon {
+  width: 36px;
+  height: 36px;
+  padding: 4px;
+}
+
+.nx-diamond-frame {
+  position: relative;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-surface);
+  border-radius: 4px;
+  transform: rotate(45deg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    transform 260ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms var(--ease-out),
+    border-color 200ms var(--ease-out),
+    box-shadow 200ms var(--ease-out);
+}
+
+.nx-diamond-icon-inner {
+  transform: rotate(-45deg);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-primary);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), color 200ms;
+}
+
+.nx-v-diamond-icon:hover .nx-diamond-frame {
+  transform: rotate(135deg) scale(1.06);
+  border-color: var(--accent-primary);
+  background-color: var(--accent-primary-container);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent-primary) 26%, transparent);
+}
+
+.nx-v-diamond-icon:hover .nx-diamond-icon-inner {
+  transform: rotate(-135deg);
+  color: var(--accent-primary);
+}
+
+.nx-v-diamond-icon:active .nx-diamond-frame {
+  transform: rotate(135deg) scale(0.92);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 08 — Segmented Capsule
+   Unified capsule rail with traveling shared-layout selection pill
+   -------------------------------------------------------------------------- */
+.nx-segmented-rail {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 9999px;
+  background-color: var(--bg-sunken);
+  border: 1px solid var(--border-primary);
+  gap: 2px;
+}
+
+.nx-segmented-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 13px;
+  border-radius: 9999px;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 180ms var(--ease-out);
+}
+
+.nx-segmented-item:hover {
+  color: var(--text-primary);
+}
+
+.nx-segmented-item.active {
+  color: var(--accent-on-primary);
+  font-weight: 600;
+}
+
+.nx-segmented-pill {
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background-color: var(--accent-primary);
+  box-shadow: 0 2px 8px color-mix(in srgb, var(--accent-primary) 34%, transparent);
+  z-index: 0;
+}
+
+.nx-segmented-label {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* --------------------------------------------------------------------------
+   Variant 10 — Hexagonal Technical Control
+   Hexagonal silhouette with focus-safe wrapper, controlled rotation & lift
+   -------------------------------------------------------------------------- */
+.nx-v-hex-tech {
+  padding: 2px;
+}
+
+.nx-hex-surface {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 34px;
+  padding: 0 16px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-primary);
+  background-color: var(--bg-elevated);
+  clip-path: polygon(10px 0%, calc(100% - 10px) 0%, 100% 50%, calc(100% - 10px) 100%, 10px 100%, 0% 50%);
+  transition:
+    transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 200ms var(--ease-out),
+    color 200ms var(--ease-out);
+}
+
+.nx-v-hex-tech:hover .nx-hex-surface {
+  background-color: var(--accent-primary);
+  color: var(--accent-on-primary);
+  transform: translateY(-2px);
+}
+
+.nx-v-hex-tech:hover .nx-ctrl-icon {
+  transform: rotate(30deg) scale(1.1);
+}
+
+.nx-v-hex-tech:active .nx-hex-surface {
+  transform: scale(0.95);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 11 — Destructive Action
+   Restrained outline capsule with red fill reveal + spring press
+   -------------------------------------------------------------------------- */
+.nx-v-destructive {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  border: 1px solid var(--badge-error-border);
+  background-color: transparent;
+  color: var(--badge-error-fg);
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.nx-v-destructive.nx-size-sm {
+  height: 30px;
+  padding: 0 12px;
+  font-size: 12px;
+}
+
+.nx-v-destructive::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-color: var(--status-error);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  z-index: 0;
+}
+
+.nx-v-destructive:hover {
+  border-color: var(--status-error);
+  color: #FFFFFF;
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(239, 68, 68, 0.28);
+}
+
+.nx-v-destructive:hover::before {
+  transform: scaleX(1);
+}
+
+.nx-v-destructive:active {
+  transform: scale(0.96);
+}
+
+/* --------------------------------------------------------------------------
+   Variant 12 — Elastic Toggle
+   Rounded track + circular thumb with elastic spring motion
+   -------------------------------------------------------------------------- */
+.nx-elastic-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 48px;
+  height: 26px;
+  padding: 3px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-strong);
+  background-color: var(--bg-sunken);
+  cursor: pointer;
+  transition: background-color 240ms var(--ease-out), border-color 240ms var(--ease-out);
+}
+
+.nx-elastic-toggle[aria-checked='true'] {
+  background-color: var(--accent-primary);
+  border-color: var(--accent-primary);
+}
+
+.nx-elastic-toggle:focus-visible {
+  outline: 2px solid var(--accent-primary);
+  outline-offset: 3px;
+}
+
+.nx-elastic-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 9999px;
+  background-color: #FFFFFF;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.28);
+}
+
+/* Touch device fallbacks (active state when hover is unavailable) */
+@media (hover: none) {
+  .nx-v-capsule-primary:active {
+    background-color: var(--accent-primary-hover);
+  }
+  .nx-v-chamfered:active .nx-chamfered-surface {
+    background-color: var(--accent-primary);
+    color: var(--accent-on-primary);
+  }
+  .nx-v-destructive:active {
+    background-color: var(--status-error);
+    color: #FFFFFF;
+  }
+}

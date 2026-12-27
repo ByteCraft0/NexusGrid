@@ -4,11 +4,15 @@ import { useQuery } from '@tanstack/react-query';
 import { ZoomIn, ZoomOut, Maximize2, List, Network, RotateCcw } from 'lucide-react';
 import { api } from '../api/client';
 import { useTheme } from '../app/themeHooks';
+import { useReportRouteLoading } from '../app/navigationLoadingHooks';
 import type { ControllerInfo, WorkerSummary } from '../types/api';
-import { Badge, Button, Card } from '../components/UI';
+import { Badge } from '../components/UI';
+import { ActionControl } from '../components/controls/ControlSystem';
+import { PageHeader, UnderlineTabs } from '../components/DashboardPrimitives';
 import { WorkerFanOutGroup } from '../components/WorkerFanOutGroup';
 import { stateToTone } from '../components/uiTone';
-import { ErrorState, LoadingSkeleton } from '../components/Overlay';
+import { ErrorState } from '../components/Overlay';
+import { ClusterTopologySkeleton } from '../components/PageSkeletons';
 
 interface OutletCtx {
   controllerInfo?: ControllerInfo;
@@ -72,6 +76,12 @@ export const TopologyPage: React.FC = () => {
     refetchInterval: () => (document.visibilityState === 'visible' ? refreshIntervalMs : false),
   });
 
+  useReportRouteLoading(
+    hasObserver && (workersQuery.isLoading || clusterQuery.isLoading),
+    'topology-data',
+    'Loading cluster topology',
+  );
+
   const visibleWorkers = useMemo(() => {
     const all = workersQuery.data?.workers ?? [];
     if (filter === 'active') return all.filter((w) => w.activityState === 'busy' || w.activityState === 'idle');
@@ -93,141 +103,174 @@ export const TopologyPage: React.FC = () => {
   const schemaVer = clusterQuery.data?.schemaVersion ?? controllerInfo?.schemaVersion ?? 0;
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-      <h1 className="sr-only">Cluster Topology</h1>
-      <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '10px' }}>
-        <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', alignItems: 'center' }}>
-          <span className="font-mono" style={{ fontSize: '12px', color: 'var(--accent-primary)', marginRight: '6px' }}>
-            LIVE TOPOLOGY
-          </span>
-          {(['all', 'active', 'expired'] as const).map((f) => (
-            <Button key={f} size="sm" variant={filter === f ? 'primary' : 'secondary'} onClick={() => setFilter(f)}>
-              {f.toUpperCase()}
-            </Button>
-          ))}
-        </div>
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+      <PageHeader
+        eyebrow="LIVE TOPOLOGY · OBSERVER SCOPE"
+        title="Cluster"
+        accent="Topology"
+        subtitle="Interactive control-plane topology: PostgreSQL persistence, primary controller, and authenticated worker sessions."
+        actions={
+          <div style={{ display: 'flex', gap: '10px', alignItems: 'center', flexWrap: 'wrap' }}>
+            <ActionControl
+              size="sm"
+              variant="corner-bracket"
+              icon={listMode ? <Network size={14} /> : <List size={14} />}
+              onClick={() => setListMode((v) => !v)}
+            >
+              {listMode ? 'Graph View' : 'Accessible List View'}
+            </ActionControl>
+            {!listMode && (
+              <>
+                <ActionControl
+                  size="sm"
+                  variant="diamond-icon"
+                  aria-label="Zoom in"
+                  title="Zoom in"
+                  onClick={() => setZoom((z) => Math.min(2, +(z + 0.2).toFixed(2)))}
+                  icon={<ZoomIn size={13} />}
+                />
+                <ActionControl
+                  size="sm"
+                  variant="diamond-icon"
+                  aria-label="Zoom out"
+                  title="Zoom out"
+                  onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(2)))}
+                  icon={<ZoomOut size={13} />}
+                />
+                <ActionControl
+                  size="sm"
+                  variant="hex-tech"
+                  icon={<Maximize2 size={13} />}
+                  onClick={() => {
+                    setZoom(1);
+                    setPan({ x: 0, y: 0 });
+                  }}
+                >
+                  Fit
+                </ActionControl>
+                <ActionControl
+                  size="sm"
+                  variant="underline-action"
+                  icon={<RotateCcw size={13} />}
+                  onClick={() => {
+                    setNodeOffsets({});
+                    setDraggingNodeKey(null);
+                  }}
+                  disabled={!hasCustomOffsets}
+                >
+                  Reset Layout
+                </ActionControl>
+              </>
+            )}
+          </div>
+        }
+      />
 
-        <div style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
-          <Button size="sm" variant="secondary" onClick={() => setListMode((v) => !v)}>
-            {listMode ? <Network size={14} /> : <List size={14} />}
-            {listMode ? 'Graph View' : 'Accessible List View'}
-          </Button>
-          {!listMode && (
-            <>
-              <Button size="sm" variant="secondary" aria-label="Zoom in" onClick={() => setZoom((z) => Math.min(2, +(z + 0.2).toFixed(2)))}>
-                <ZoomIn size={14} />
-              </Button>
-              <Button size="sm" variant="secondary" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.6, +(z - 0.2).toFixed(2)))}>
-                <ZoomOut size={14} />
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setZoom(1);
-                  setPan({ x: 0, y: 0 });
-                }}
-              >
-                <Maximize2 size={14} /> Fit
-              </Button>
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  setNodeOffsets({});
-                  setDraggingNodeKey(null);
-                }}
-                disabled={!hasCustomOffsets}
-              >
-                <RotateCcw size={14} /> Reset Layout
-              </Button>
-            </>
-          )}
-        </div>
+      <div data-route-section>
+        <UnderlineTabs
+          id="topology-filter"
+          items={[
+            { key: 'all', label: 'all' },
+            { key: 'active', label: 'active' },
+            { key: 'expired', label: 'expired' },
+          ]}
+          activeKey={filter}
+          onChange={(k) => setFilter(k as 'all' | 'active' | 'expired')}
+        />
       </div>
 
       {workersQuery.isLoading ? (
-        <LoadingSkeleton rows={5} />
+        <ClusterTopologySkeleton />
       ) : workersQuery.isError ? (
         <ErrorState message={(workersQuery.error as Error).message} onRetry={() => void workersQuery.refetch()} />
       ) : (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '16px', alignItems: 'start' }}>
+        <div
+          data-route-section
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
+            gap: '28px',
+            alignItems: 'start',
+          }}
+        >
           {listMode ? (
-            <Card style={{ gridColumn: 'span 1' }}>
-              <h2 className="font-display" style={{ fontSize: '15px', fontWeight: 600, marginBottom: '10px' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <h2 className="dash-section-title" style={{ marginBottom: '6px' }}>
                 Cluster Nodes (Accessible List)
               </h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+              <button
+                onClick={() => setSelected({ kind: 'controller' })}
+                style={{
+                  textAlign: 'left',
+                  padding: '12px 14px',
+                  borderLeft: '3px solid var(--accent-primary)',
+                  borderTop: 'none',
+                  borderRight: 'none',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  backgroundColor: 'color-mix(in srgb, var(--bg-surface) 60%, transparent)',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <div className="font-mono" style={{ fontSize: '13px', fontWeight: 600 }}>
+                  Controller ({controllerInfo?.controllerEndpoint ?? 'ctrl'})
+                </div>
+                <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  Primary Controller &amp; Scheduler · {controllerInfo?.securityMode}
+                </div>
+              </button>
+              <button
+                onClick={() => setSelected({ kind: 'store' })}
+                style={{
+                  textAlign: 'left',
+                  padding: '12px 14px',
+                  borderLeft: '3px solid var(--accent-secondary)',
+                  borderTop: 'none',
+                  borderRight: 'none',
+                  borderBottom: '1px solid var(--border-subtle)',
+                  backgroundColor: 'color-mix(in srgb, var(--bg-surface) 60%, transparent)',
+                  color: 'var(--text-primary)',
+                  cursor: 'pointer',
+                }}
+              >
+                <div className="font-mono" style={{ fontSize: '13px', fontWeight: 600 }}>
+                  {storeBackend === 'postgres' ? 'PostgreSQL Store' : 'MemoryStore (Volatile)'}
+                </div>
+                <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                  {storeBackend === 'postgres' ? `Durable State · Schema v${schemaVer}` : 'In-memory volatile store'}
+                </div>
+              </button>
+              {visibleWorkers.map((w) => (
                 <button
-                  onClick={() => setSelected({ kind: 'controller' })}
+                  key={`${w.principalId}:${w.workerId}`}
+                  onClick={() => setSelected({ kind: 'worker', worker: w })}
                   style={{
                     textAlign: 'left',
-                    padding: '10px 12px',
-                    borderRadius: '4px',
-                    border: '1px solid var(--accent-primary)',
-                    backgroundColor: 'var(--bg-canvas)',
+                    padding: '12px 14px',
+                    borderLeft: '3px solid var(--border-strong)',
+                    borderTop: 'none',
+                    borderRight: 'none',
+                    borderBottom: '1px solid var(--border-subtle)',
+                    backgroundColor: 'color-mix(in srgb, var(--bg-surface) 60%, transparent)',
                     color: 'var(--text-primary)',
                     cursor: 'pointer',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
                   }}
                 >
-                  <div className="font-mono" style={{ fontSize: '13px', fontWeight: 600 }}>
-                    Controller ({controllerInfo?.controllerEndpoint ?? 'ctrl'})
-                  </div>
-                  <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    Primary Controller & Scheduler · {controllerInfo?.securityMode}
-                  </div>
-                </button>
-                <button
-                  onClick={() => setSelected({ kind: 'store' })}
-                  style={{
-                    textAlign: 'left',
-                    padding: '10px 12px',
-                    borderRadius: '4px',
-                    border: '1px solid var(--border-primary)',
-                    backgroundColor: 'var(--bg-canvas)',
-                    color: 'var(--text-primary)',
-                    cursor: 'pointer',
-                  }}
-                >
-                  <div className="font-mono" style={{ fontSize: '13px', fontWeight: 600 }}>
-                    {storeBackend === 'postgres' ? 'PostgreSQL Store' : 'MemoryStore (Volatile)'}
-                  </div>
-                  <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                    {storeBackend === 'postgres' ? `Durable State · Schema v${schemaVer}` : 'In-memory volatile store'}
-                  </div>
-                </button>
-                {visibleWorkers.map((w) => (
-                  <button
-                    key={`${w.principalId}:${w.workerId}`}
-                    onClick={() => setSelected({ kind: 'worker', worker: w })}
-                    style={{
-                      textAlign: 'left',
-                      padding: '10px 12px',
-                      borderRadius: '4px',
-                      border: '1px solid var(--border-primary)',
-                      backgroundColor: 'var(--bg-canvas)',
-                      color: 'var(--text-primary)',
-                      cursor: 'pointer',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <div>
-                      <div className="font-mono" style={{ fontSize: '13px', fontWeight: 600 }}>{w.workerId}</div>
-                      <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
-                        {w.occupiedSlots}/{w.totalSlots} slots
-                      </div>
+                  <div>
+                    <div className="font-mono" style={{ fontSize: '13px', fontWeight: 600 }}>{w.workerId}</div>
+                    <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>
+                      {w.occupiedSlots}/{w.totalSlots} slots
                     </div>
-                    <Badge tone={stateToTone(w.activityState)}>{w.activityState}</Badge>
-                  </button>
-                ))}
-              </div>
-            </Card>
+                  </div>
+                  <Badge tone={stateToTone(w.activityState)}>{w.activityState}</Badge>
+                </button>
+              ))}
+            </div>
           ) : (
-            <Card
-              style={{ padding: 0, overflow: 'hidden', position: 'relative', userSelect: 'none' }}
-            >
+            <div style={{ position: 'relative', userSelect: 'none' }}>
               <div
                 onPointerDown={(e) => {
                   if (nodeDragRef.current) return;
@@ -275,14 +318,22 @@ export const TopologyPage: React.FC = () => {
                   dragRef.current = null;
                 }}
                 className="tech-grid-bg"
-                style={{ height: '420px', cursor: draggingNodeKey ? 'grabbing' : 'grab', touchAction: 'none' }}
+                style={{
+                  height: '430px',
+                  border: '1px solid var(--border-subtle)',
+                  borderRadius: 'var(--radius-md)',
+                  backgroundColor: 'color-mix(in srgb, var(--bg-surface) 45%, transparent)',
+                  cursor: draggingNodeKey ? 'grabbing' : 'grab',
+                  touchAction: 'none',
+                  overflow: 'hidden',
+                }}
               >
                 <svg
                   ref={svgRef}
                   viewBox="0 0 760 400"
                   width="100%"
                   height="100%"
-                  role="img"
+                  role="group"
                   aria-label="Interactive cluster topology diagram"
                 >
                   <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
@@ -326,7 +377,7 @@ export const TopologyPage: React.FC = () => {
                             data-dragging={isDragging ? 'true' : 'false'}
                             tabIndex={0}
                             role="button"
-                            aria-label={`Worker ${w.workerId}, ${w.activityState}, ${w.occupiedSlots} of ${w.totalSlots} slots`}
+                            aria-label={`${w.workerId} ${w.activityState.toUpperCase()} · ${w.occupiedSlots}/${w.totalSlots} slots`}
                             onKeyDown={(e) => {
                               if (e.key === 'Enter' || e.key === ' ') {
                                 e.preventDefault();
@@ -369,13 +420,31 @@ export const TopologyPage: React.FC = () => {
                               stroke={isDragging ? 'var(--accent-primary)' : stroke}
                               strokeWidth={isDragging ? 2.2 : isSelected ? 2 : 1.2}
                             />
-                            <text x={wx + 70} y={wy + 22} textAnchor="middle" fill="var(--text-primary)" fontSize="11" fontFamily="Geist Mono, monospace">
-                              {w.workerId}
-                            </text>
-                            <text x={wx + 70} y={wy + 40} textAnchor="middle" fill={stroke} fontSize="10" fontFamily="Geist Mono, monospace">
-                              {w.activityState.toUpperCase()} · {w.occupiedSlots}/{w.totalSlots} slots
-                            </text>
                           </g>
+                          <text
+                            aria-hidden="true"
+                            x={wx + 70}
+                            y={wy + 22}
+                            textAnchor="middle"
+                            fill="var(--text-primary)"
+                            fontSize="11"
+                            fontFamily="Geist Mono, monospace"
+                            style={{ pointerEvents: 'none', userSelect: 'none' }}
+                          >
+                            {w.workerId}
+                          </text>
+                          <text
+                            aria-hidden="true"
+                            x={wx + 70}
+                            y={wy + 40}
+                            textAnchor="middle"
+                            fill={stroke}
+                            fontSize="10"
+                            fontFamily="Geist Mono, monospace"
+                            style={{ pointerEvents: 'none', userSelect: 'none' }}
+                          >
+                            {w.activityState.toUpperCase()} · {w.occupiedSlots}/{w.totalSlots} slots
+                          </text>
                         </g>
                       );
                     })}
@@ -424,8 +493,7 @@ export const TopologyPage: React.FC = () => {
               </div>
               <div
                 style={{
-                  padding: '8px 14px',
-                  borderTop: '1px solid var(--border-primary)',
+                  padding: '10px 2px 0',
                   display: 'flex',
                   justifyContent: 'space-between',
                   fontSize: '11px',
@@ -436,73 +504,73 @@ export const TopologyPage: React.FC = () => {
                 <span>Click node to inspect · Drag node to lift · Drag canvas to pan</span>
                 <span>Zoom: {Math.round(zoom * 100)}%</span>
               </div>
-            </Card>
+            </div>
           )}
 
           {/* Selected Node Inspector + Operational Worker Fan-Out */}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-          <Card>
-            {selected.kind === 'controller' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SELECTED NODE</span>
-                  <Badge tone="success">ONLINE</Badge>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: '22px', paddingLeft: '20px', borderLeft: '1px solid var(--border-subtle)' }}>
+            <div>
+              {selected.kind === 'controller' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SELECTED NODE</span>
+                    <Badge tone="success">ONLINE</Badge>
+                  </div>
+                  <h2 className="font-display" style={{ fontSize: '22px', fontWeight: 600 }}>Controller</h2>
+                  <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '22px' }}>
+                    <div>Endpoint: {controllerInfo?.controllerEndpoint}</div>
+                    <div>Transport: gRPC over {controllerInfo?.securityMode} {controllerInfo?.negotiatedTlsVersion}</div>
+                    <div>Store: {storeBackend} (epoch {clusterQuery.data?.authorityEpoch ?? 0})</div>
+                    <div>Workers: {clusterQuery.data?.totalWorkers ?? 0} registered</div>
+                    <div>Network Latency: Unavailable (not measured)</div>
+                  </div>
                 </div>
-                <h2 className="font-display" style={{ fontSize: '20px', fontWeight: 600 }}>Controller</h2>
-                <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '22px' }}>
-                  <div>Endpoint: {controllerInfo?.controllerEndpoint}</div>
-                  <div>Transport: gRPC over {controllerInfo?.securityMode} {controllerInfo?.negotiatedTlsVersion}</div>
-                  <div>Store: {storeBackend} (epoch {clusterQuery.data?.authorityEpoch ?? 0})</div>
-                  <div>Workers: {clusterQuery.data?.totalWorkers ?? 0} registered</div>
-                  <div>Network Latency: Unavailable (not measured)</div>
+              )}
+              {selected.kind === 'store' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SELECTED NODE</span>
+                    <Badge tone="secondary">{storeBackend.toUpperCase()}</Badge>
+                  </div>
+                  <h2 className="font-display" style={{ fontSize: '22px', fontWeight: 600 }}>
+                    {storeBackend === 'postgres' ? 'PostgreSQL Store' : 'MemoryStore'}
+                  </h2>
+                  <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '22px' }}>
+                    <div>Backend: {storeBackend}</div>
+                    <div>Schema Version: v{schemaVer}</div>
+                    <div>Authority Epoch: {clusterQuery.data?.authorityEpoch ?? 0}</div>
+                  </div>
                 </div>
-              </div>
-            )}
-            {selected.kind === 'store' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SELECTED NODE</span>
-                  <Badge tone="secondary">{storeBackend.toUpperCase()}</Badge>
+              )}
+              {selected.kind === 'worker' && (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SELECTED WORKER</span>
+                    <Badge tone={stateToTone(selected.worker.activityState)}>{selected.worker.activityState}</Badge>
+                  </div>
+                  <h2 className="font-display" style={{ fontSize: '22px', fontWeight: 600 }}>
+                    {selected.worker.workerId}
+                  </h2>
+                  <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '22px', wordBreak: 'break-all' }}>
+                    <div>Principal: {selected.worker.principalUri || selected.worker.principalId}</div>
+                    <div>Session: {selected.worker.sessionId}</div>
+                    <div>Slots: {selected.worker.occupiedSlots} / {selected.worker.totalSlots} occupied</div>
+                    <div>Last Heartbeat: {selected.worker.lastHeartbeatAt ?? '—'}</div>
+                    <div>Network Latency: Unavailable (not measured)</div>
+                  </div>
                 </div>
-                <h2 className="font-display" style={{ fontSize: '20px', fontWeight: 600 }}>
-                  {storeBackend === 'postgres' ? 'PostgreSQL Store' : 'MemoryStore'}
-                </h2>
-                <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '22px' }}>
-                  <div>Backend: {storeBackend}</div>
-                  <div>Schema Version: v{schemaVer}</div>
-                  <div>Authority Epoch: {clusterQuery.data?.authorityEpoch ?? 0}</div>
-                </div>
-              </div>
-            )}
-            {selected.kind === 'worker' && (
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)' }}>SELECTED WORKER</span>
-                  <Badge tone={stateToTone(selected.worker.activityState)}>{selected.worker.activityState}</Badge>
-                </div>
-                <h2 className="font-display" style={{ fontSize: '20px', fontWeight: 600 }}>
-                  {selected.worker.workerId}
-                </h2>
-                <div className="font-mono" style={{ fontSize: '12px', color: 'var(--text-muted)', lineHeight: '22px', wordBreak: 'break-all' }}>
-                  <div>Principal: {selected.worker.principalUri || selected.worker.principalId}</div>
-                  <div>Session: {selected.worker.sessionId}</div>
-                  <div>Slots: {selected.worker.occupiedSlots} / {selected.worker.totalSlots} occupied</div>
-                  <div>Last Heartbeat: {selected.worker.lastHeartbeatAt ?? '—'}</div>
-                  <div>Network Latency: Unavailable (not measured)</div>
-                </div>
-              </div>
-            )}
-          </Card>
-
-          <Card>
-            <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '8px' }}>
-              OPERATIONAL WORKER FLEET
+              )}
             </div>
-            <WorkerFanOutGroup
-              workers={visibleWorkers}
-              onSelectWorker={(w) => setSelected({ kind: 'worker', worker: w })}
-            />
-          </Card>
+
+            <div style={{ paddingTop: '18px', borderTop: '1px solid var(--border-subtle)' }}>
+              <div className="font-mono" style={{ fontSize: '11px', color: 'var(--text-muted)', marginBottom: '10px' }}>
+                OPERATIONAL WORKER FLEET
+              </div>
+              <WorkerFanOutGroup
+                workers={visibleWorkers}
+                onSelectWorker={(w) => setSelected({ kind: 'worker', worker: w })}
+              />
+            </div>
           </div>
         </div>
       )}

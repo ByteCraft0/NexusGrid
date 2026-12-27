@@ -925,27 +925,36 @@ func (s *PostgresStore) FinalizeJob(id domain.JobID, result domain.JobResult) er
 
 // CancelJob atomically cancels a job, prevents new task claims, and revokes unfinished attempts.
 func (s *PostgresStore) CancelJob(jobID domain.JobID, reason string) (*domain.Job, error) {
-	return s.cancelJobInternal(jobID, "", false, reason)
+	job, _, err := s.cancelJobInternal(jobID, "", false, reason)
+	return job, err
 }
 
 // CancelJobForOwner atomically cancels a job only if owned by ownerID.
 // Non-owned jobs return ErrJobNotFound to prevent job ID enumeration.
 func (s *PostgresStore) CancelJobForOwner(jobID domain.JobID, ownerID domain.PrincipalID, reason string) (*domain.Job, error) {
+	job, _, err := s.CancelJobForOwnerWithOutcome(jobID, ownerID, reason)
+	return job, err
+}
+
+// CancelJobForOwnerWithOutcome atomically cancels a job only if owned by ownerID and reports
+// whether this committed transaction actually transitioned the job into the cancelled state.
+func (s *PostgresStore) CancelJobForOwnerWithOutcome(jobID domain.JobID, ownerID domain.PrincipalID, reason string) (*domain.Job, bool, error) {
 	if jobID == "" {
-		return nil, fmt.Errorf("%w: job_id must not be empty", store.ErrInvalidStoreInput)
+		return nil, false, fmt.Errorf("%w: job_id must not be empty", store.ErrInvalidStoreInput)
 	}
 	if ownerID == "" {
-		return nil, fmt.Errorf("%w: %q", store.ErrJobNotFound, jobID)
+		return nil, false, fmt.Errorf("%w: %q", store.ErrJobNotFound, jobID)
 	}
 	return s.cancelJobInternal(jobID, ownerID, true, reason)
 }
 
-func (s *PostgresStore) cancelJobInternal(jobID domain.JobID, ownerID domain.PrincipalID, checkOwner bool, reason string) (*domain.Job, error) {
+func (s *PostgresStore) cancelJobInternal(jobID domain.JobID, ownerID domain.PrincipalID, checkOwner bool, reason string) (*domain.Job, bool, error) {
 	if jobID == "" {
-		return nil, fmt.Errorf("%w: job_id must not be empty", store.ErrInvalidStoreInput)
+		return nil, false, fmt.Errorf("%w: job_id must not be empty", store.ErrInvalidStoreInput)
 	}
 
 	var out *domain.Job
+	var transitioned bool
 	err := s.withAuthTx(context.Background(), func(ctx context.Context, tx pgx.Tx) error {
 		var dbOwnerID, stateStr string
 		if err := tx.QueryRow(ctx, `SELECT owner_id, state FROM jobs WHERE job_id = $1 FOR UPDATE`, string(jobID)).Scan(&dbOwnerID, &stateStr); err != nil {
@@ -1055,9 +1064,13 @@ func (s *PostgresStore) cancelJobInternal(jobID domain.JobID, ownerID domain.Pri
 			return err
 		}
 		out = j
+		transitioned = true
 		return nil
 	})
-	return out, err
+	if err != nil {
+		return nil, false, err
+	}
+	return out, transitioned, nil
 }
 
 // GetJobDetails returns a consistent snapshot of the job, its ordered tasks, and their referenced attempts.

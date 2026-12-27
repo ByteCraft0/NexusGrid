@@ -1,0 +1,218 @@
+name: nexusgrid-prod
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${NEXUSGRID_POSTGRES_ADMIN_PASSWORD:?Database administrator password required}
+      POSTGRES_DB: nexusgrid
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d nexusgrid"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
+  migrate:
+    build:
+      context: .
+      target: migrate
+      args:
+        VERSION: ${NEXUSGRID_VERSION:-1.0.0}
+    environment:
+      NEXUSGRID_DATABASE_URL: ${NEXUSGRID_DATABASE_URL:?Database URL required}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    restart: "no"
+
+  controller:
+    build:
+      context: .
+      target: controller
+      args:
+        VERSION: ${NEXUSGRID_VERSION:-1.0.0}
+    command:
+      - --profile
+      - production
+      - --listen
+      - 0.0.0.0:9090
+      - --ops-listen
+      - 0.0.0.0:9091
+      - --store
+      - postgres
+      - --security-mode
+      - mtls
+      - --tls-ca
+      - /run/nexusgrid/certs/ca.crt
+      - --tls-cert
+      - /run/nexusgrid/certs/controller.crt
+      - --tls-key
+      - /run/nexusgrid/certs/controller.key
+    environment:
+      NEXUSGRID_DATABASE_URL: ${NEXUSGRID_DATABASE_URL:?Database URL required}
+      NEXUSGRID_LOG_FORMAT: json
+    ports:
+      - "127.0.0.1:9090:9090"
+      - "127.0.0.1:9091:9091"
+    volumes:
+      - ${NEXUSGRID_CERTS_DIR:-./certs}:/run/nexusgrid/certs:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9091/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 10s
+    restart: unless-stopped
+
+  worker-1:
+    build:
+      context: .
+      target: worker
+      args:
+        VERSION: ${NEXUSGRID_VERSION:-1.0.0}
+    command:
+      - --controller
+      - controller:9090
+      - --id
+      - worker-1
+      - --slots
+      - "2"
+      - --health-listen
+      - 127.0.0.1:9092
+      - --tls-ca
+      - /run/nexusgrid/certs/ca.crt
+      - --tls-cert
+      - /run/nexusgrid/certs/worker-1.crt
+      - --tls-key
+      - /run/nexusgrid/certs/worker-1.key
+      - --server-name
+      - controller
+    environment:
+      NEXUSGRID_LOG_FORMAT: json
+    volumes:
+      - ${NEXUSGRID_CERTS_DIR:-./certs}:/run/nexusgrid/certs:ro
+    depends_on:
+      controller:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9092/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 10s
+    restart: unless-stopped
+
+  worker-2:
+    build:
+      context: .
+      target: worker
+      args:
+        VERSION: ${NEXUSGRID_VERSION:-1.0.0}
+    command:
+      - --controller
+      - controller:9090
+      - --id
+      - worker-2
+      - --slots
+      - "2"
+      - --health-listen
+      - 127.0.0.1:9092
+      - --tls-ca
+      - /run/nexusgrid/certs/ca.crt
+      - --tls-cert
+      - /run/nexusgrid/certs/worker-2.crt
+      - --tls-key
+      - /run/nexusgrid/certs/worker-2.key
+      - --server-name
+      - controller
+    environment:
+      NEXUSGRID_LOG_FORMAT: json
+    volumes:
+      - ${NEXUSGRID_CERTS_DIR:-./certs}:/run/nexusgrid/certs:ro
+    depends_on:
+      controller:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:9092/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 10s
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      target: gateway
+      args:
+        VERSION: ${NEXUSGRID_VERSION:-1.0.0}
+    command:
+      - --listen
+      - 0.0.0.0:8080
+      - --allow-non-loopback-bind
+      - --controller
+      - controller:9090
+      - --security-mode
+      - mtls
+      - --tls-ca
+      - /run/nexusgrid/certs/ca.crt
+      - --tls-server-name
+      - controller
+      - --client-cert
+      - /run/nexusgrid/certs/${NEXUSGRID_GATEWAY_CLIENT_CERT:-alice.crt}
+      - --client-key
+      - /run/nexusgrid/certs/${NEXUSGRID_GATEWAY_CLIENT_KEY:-alice.key}
+      - --observer-cert
+      - /run/nexusgrid/certs/${NEXUSGRID_GATEWAY_OBSERVER_CERT:-ops.crt}
+      - --observer-key
+      - /run/nexusgrid/certs/${NEXUSGRID_GATEWAY_OBSERVER_KEY:-ops.key}
+    ports:
+      - "127.0.0.1:${NEXUSGRID_GATEWAY_PORT:-8080}:8080"
+    volumes:
+      - ${NEXUSGRID_CERTS_DIR:-./certs}:/run/nexusgrid/certs:ro
+    depends_on:
+      controller:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    stop_grace_period: 10s
+    restart: unless-stopped
+
+volumes:
+  postgres_prod_data:
+    name: nexusgrid-postgres-prod-data

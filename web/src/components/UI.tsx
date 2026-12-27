@@ -47,8 +47,8 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({
     },
     danger: {
       backgroundColor: 'transparent',
-      color: 'var(--status-error)',
-      border: '1px solid rgba(239, 68, 68, 0.45)',
+      color: 'var(--badge-error-fg)',
+      border: '1px solid var(--badge-error-border)',
       fontWeight: 500,
     },
   };
@@ -57,6 +57,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({
     <button
       ref={ref}
       disabled={disabled}
+      className={`nx-btn nx-btn-${variant} ${rest.className ?? ''}`}
       style={{
         display: 'inline-flex',
         alignItems: 'center',
@@ -65,11 +66,13 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(({
         height: heights[size],
         padding: paddings[size],
         fontSize: size === 'sm' ? '12px' : '13px',
-        borderRadius: '4px',
+        borderRadius: 'var(--radius-md)',
         cursor: disabled ? 'not-allowed' : 'pointer',
         opacity: disabled ? 0.5 : 1,
-        transition: 'background-color 100ms ease-out, border-color 100ms ease-out, opacity 100ms ease-out',
+        transition:
+          'background-color 140ms var(--ease-out), border-color 140ms var(--ease-out), color 140ms var(--ease-out), box-shadow 140ms var(--ease-out), transform 120ms var(--ease-out)',
         whiteSpace: 'nowrap',
+        boxShadow: variant === 'primary' ? 'var(--shadow-sm)' : undefined,
         ...variants[variant],
         ...style,
       }}
@@ -90,33 +93,27 @@ export const Badge: React.FC<{
   const tones: Record<BadgeTone, React.CSSProperties> = {
     neutral: {
       color: 'var(--text-muted)',
-      borderColor: 'var(--border-primary)',
-      backgroundColor: 'var(--bg-elevated)',
+      backgroundColor: 'color-mix(in srgb, var(--bg-elevated) 70%, transparent)',
     },
     primary: {
       color: 'var(--accent-primary)',
-      borderColor: 'rgba(45, 212, 191, 0.35)',
-      backgroundColor: 'var(--accent-primary-container)',
+      backgroundColor: 'color-mix(in srgb, var(--accent-primary) 12%, transparent)',
     },
     secondary: {
-      color: 'var(--accent-on-secondary-container)',
-      borderColor: 'rgba(75, 145, 226, 0.35)',
-      backgroundColor: 'var(--accent-secondary-container)',
+      color: 'var(--accent-secondary)',
+      backgroundColor: 'color-mix(in srgb, var(--accent-secondary) 12%, transparent)',
     },
     success: {
       color: 'var(--badge-success-fg)',
-      borderColor: 'rgba(16, 185, 129, 0.35)',
-      backgroundColor: 'rgba(16, 185, 129, 0.12)',
+      backgroundColor: 'var(--badge-success-bg)',
     },
     warning: {
       color: 'var(--badge-warning-fg)',
-      borderColor: 'rgba(245, 158, 11, 0.35)',
-      backgroundColor: 'rgba(245, 158, 11, 0.12)',
+      backgroundColor: 'var(--badge-warning-bg)',
     },
     error: {
       color: 'var(--badge-error-fg)',
-      borderColor: 'rgba(239, 68, 68, 0.35)',
-      backgroundColor: 'rgba(239, 68, 68, 0.12)',
+      backgroundColor: 'var(--badge-error-bg)',
     },
   };
 
@@ -132,8 +129,7 @@ export const Badge: React.FC<{
         fontWeight: 500,
         letterSpacing: '0.04em',
         textTransform: 'uppercase',
-        border: '1px solid',
-        borderRadius: '3px',
+        borderRadius: '9999px',
         whiteSpace: 'nowrap',
         ...tones[tone],
         ...style,
@@ -141,6 +137,7 @@ export const Badge: React.FC<{
     >
       {dot && (
         <span
+          aria-hidden="true"
           style={{
             width: '6px',
             height: '6px',
@@ -149,6 +146,56 @@ export const Badge: React.FC<{
           }}
         />
       )}
+      {children}
+    </span>
+  );
+};
+
+/**
+ * Borderless inline status indicator (dot + mono typography) to replace heavy
+ * rectangular status badges in tables, headers, and telemetry strips.
+ */
+export const StatusIndicator: React.FC<{
+  tone?: BadgeTone;
+  children: React.ReactNode;
+  pulse?: boolean;
+  style?: React.CSSProperties;
+}> = ({ tone = 'neutral', children, pulse = false, style }) => {
+  const colors: Record<BadgeTone, string> = {
+    neutral: 'var(--text-muted)',
+    primary: 'var(--accent-primary)',
+    secondary: 'var(--accent-secondary)',
+    success: 'var(--badge-success-fg)',
+    warning: 'var(--badge-warning-fg)',
+    error: 'var(--badge-error-fg)',
+  };
+
+  return (
+    <span
+      className="font-mono"
+      style={{
+        display: 'inline-flex',
+        alignItems: 'center',
+        gap: '7px',
+        fontSize: '11px',
+        fontWeight: 600,
+        letterSpacing: '0.04em',
+        textTransform: 'uppercase',
+        color: colors[tone],
+        whiteSpace: 'nowrap',
+        ...style,
+      }}
+    >
+      <span
+        aria-hidden="true"
+        style={{
+          width: '7px',
+          height: '7px',
+          borderRadius: '9999px',
+          backgroundColor: 'currentColor',
+          boxShadow: pulse ? '0 0 0 3px color-mix(in srgb, currentColor 22%, transparent)' : undefined,
+        }}
+      />
       {children}
     </span>
   );
@@ -178,86 +225,78 @@ export const MetricCard: React.FC<{
   scope?: string;
   tone?: BadgeTone;
 }> = ({ label, value, sublabel, scope, tone = 'neutral' }) => (
-  <Card style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
-    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: '6px' }}>
+  <Card
+    className="tech-frame-interactive"
+    style={{
+      display: 'flex',
+      flexDirection: 'column',
+      justifyContent: 'space-between',
+      gap: '10px',
+      minHeight: '112px',
+    }}
+  >
+    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', minWidth: 0 }}>
       <span
-        className="font-mono"
         style={{
-          fontSize: '11px',
-          letterSpacing: '0.06em',
-          textTransform: 'uppercase',
+          fontSize: '12px',
+          fontWeight: 500,
+          letterSpacing: '0.01em',
           color: 'var(--text-muted)',
+          whiteSpace: 'nowrap',
+          overflow: 'hidden',
+          textOverflow: 'ellipsis',
         }}
       >
         {label}
       </span>
-      {scope && <Badge tone={tone}>{scope}</Badge>}
+      {scope && (
+        <Badge tone={tone} style={{ flexShrink: 0, fontSize: '10px', padding: '1px 6px' }}>
+          {scope}
+        </Badge>
+      )}
     </div>
     <div
       className="font-display tabular-nums"
-      style={{ fontSize: '28px', fontWeight: 600, lineHeight: '32px', color: 'var(--text-primary)' }}
+      style={{ fontSize: '30px', fontWeight: 600, lineHeight: '34px', color: 'var(--text-primary)' }}
     >
       {typeof value === 'number' ? <Odometer value={value} /> : value}
     </div>
     {sublabel && (
-      <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{sublabel}</div>
+      <div style={{ fontSize: '12px', color: 'var(--text-subtle)', lineHeight: '16px' }}>{sublabel}</div>
     )}
   </Card>
 );
 
 export const Input: React.FC<
   React.InputHTMLAttributes<HTMLInputElement> & { label?: string; error?: string }
-> = ({ label, error, style, id, ...rest }) => (
-  <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}>
-    {label && (
-      <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>
-        {label}
-      </span>
-    )}
-    <input
-      id={id}
-      style={{
-        height: '36px',
-        padding: '0 10px',
-        borderRadius: '4px',
-        border: `1px solid ${error ? 'var(--status-error)' : 'var(--border-primary)'}`,
-        backgroundColor: 'var(--bg-canvas)',
-        color: 'var(--text-primary)',
-        fontSize: '13px',
-        width: '100%',
-        ...style,
-      }}
-      {...rest}
-    />
+> = ({ label, error, style, id, className = '', ...rest }) => (
+  <label className="nx-field">
+    {label && <span className="nx-field-label">{label}</span>}
+    <span className="nx-field-control-wrap">
+      <input
+        id={id}
+        className={`nx-field-input ${className}`}
+        style={{
+          borderBottomColor: error ? 'var(--status-error)' : undefined,
+          ...style,
+        }}
+        {...rest}
+      />
+    </span>
     {error && <span style={{ fontSize: '12px', color: 'var(--status-error)' }}>{error}</span>}
   </label>
 );
 
 export const Select: React.FC<
   React.SelectHTMLAttributes<HTMLSelectElement> & { label?: string }
-> = ({ label, style, children, ...rest }) => (
-  <label style={{ display: 'flex', flexDirection: 'column', gap: '6px', width: '100%' }}>
-    {label && (
-      <span style={{ fontSize: '12px', fontWeight: 500, color: 'var(--text-muted)' }}>
-        {label}
-      </span>
-    )}
-    <select
-      style={{
-        height: '36px',
-        padding: '0 10px',
-        borderRadius: '4px',
-        border: '1px solid var(--border-primary)',
-        backgroundColor: 'var(--bg-canvas)',
-        color: 'var(--text-primary)',
-        fontSize: '13px',
-        width: '100%',
-        ...style,
-      }}
-      {...rest}
-    >
-      {children}
-    </select>
+> = ({ label, style, className = '', children, ...rest }) => (
+  <label className="nx-field">
+    {label && <span className="nx-field-label">{label}</span>}
+    <span className="nx-field-control-wrap">
+      <select className={`nx-field-select ${className}`} style={style} {...rest}>
+        {children}
+      </select>
+    </span>
   </label>
 );
 

@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react';
 
 export type ThemeMode = 'dark' | 'light';
+export type MotionIntensity = 'reduced' | 'subtle' | 'standard' | 'expressive';
 
 export interface ThemeContextValue {
   theme: ThemeMode;
@@ -8,6 +9,11 @@ export interface ThemeContextValue {
   setTheme: (mode: ThemeMode) => void;
   reducedMotion: boolean;
   setReducedMotion: (val: boolean) => void;
+  motionIntensity: MotionIntensity;
+  effectiveMotionIntensity: MotionIntensity;
+  setMotionIntensity: (intensity: MotionIntensity) => void;
+  soundEnabled: boolean;
+  setSoundEnabled: (val: boolean) => void;
   refreshIntervalMs: number;
   setRefreshIntervalMs: (ms: number) => void;
 }

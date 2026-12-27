@@ -64,6 +64,21 @@ const (
 	// DefaultMaxSlotsPerWorker bounds advertised execution slots per worker.
 	DefaultMaxSlotsPerWorker = 64
 
+	// ProfileDevelopment permits MemoryStore and explicit loopback operation.
+	ProfileDevelopment = "development"
+
+	// ProfileProduction enforces PostgreSQL persistence, explicit mTLS, and fail-closed validation.
+	ProfileProduction = "production"
+
+	// EnvProfile selects the deployment profile (development or production).
+	EnvProfile = "NEXUSGRID_PROFILE"
+
+	// EnvListenAddr overrides the default controller listen address.
+	EnvListenAddr = "NEXUSGRID_LISTEN_ADDR"
+
+	// EnvStoreBackend selects the backing store backend (memory or postgres).
+	EnvStoreBackend = "NEXUSGRID_STORE_BACKEND"
+
 	// StoreBackendMemory selects the volatile in-memory store.
 	StoreBackendMemory = "memory"
 
@@ -264,6 +279,9 @@ func (d DatabaseConfig) Validate() error {
 	if d.ConnectTimeout <= 0 || d.QueryTimeout <= 0 || d.TxTimeout <= 0 {
 		return errors.New("database timeouts must be positive")
 	}
+	if d.MaxConnLifetime < 0 || d.MaxConnIdleTime < 0 {
+		return errors.New("database connection lifetimes must not be negative")
+	}
 	return nil
 }
 
@@ -284,6 +302,7 @@ func SanitizeDatabaseURL(raw string) string {
 
 // ControllerConfig holds the controller configuration boundaries.
 type ControllerConfig struct {
+	Profile               string
 	ListenAddr            string
 	SecurityMode          security.SecurityMode
 	TLS                   security.TLSConfig
@@ -308,6 +327,7 @@ type ControllerConfig struct {
 // DefaultControllerConfig returns a valid loopback-only controller configuration.
 func DefaultControllerConfig() ControllerConfig {
 	return ControllerConfig{
+		Profile:               ProfileDevelopment,
 		ListenAddr:            DefaultListenAddr,
 		SecurityMode:          security.SecurityModeLoopback,
 		StoreBackend:          StoreBackendMemory,
@@ -329,6 +349,19 @@ func DefaultControllerConfig() ControllerConfig {
 	}
 }
 
+// NormalizedProfile returns the canonical deployment profile name or an error if unrecognized.
+func (c ControllerConfig) NormalizedProfile() (string, error) {
+	p := strings.ToLower(strings.TrimSpace(c.Profile))
+	switch p {
+	case "", "dev", ProfileDevelopment:
+		return ProfileDevelopment, nil
+	case "prod", ProfileProduction:
+		return ProfileProduction, nil
+	default:
+		return "", fmt.Errorf("unsupported profile %q (expected %q or %q)", c.Profile, ProfileDevelopment, ProfileProduction)
+	}
+}
+
 // EffectiveSecurityMode resolves the controller security mode from explicit configuration and TLS paths.
 func (c ControllerConfig) EffectiveSecurityMode() security.SecurityMode {
 	if c.SecurityMode != "" {
@@ -340,9 +373,21 @@ func (c ControllerConfig) EffectiveSecurityMode() security.SecurityMode {
 	return security.SecurityModeLoopback
 }
 
-// Validate checks networking boundaries, security mode, store backend, intervals, lease configuration, and retry policy.
+// Validate checks networking boundaries, deployment profile, security mode, store backend, intervals, resource limits, lease configuration, and retry policy.
 func (c ControllerConfig) Validate() error {
+	profile, err := c.NormalizedProfile()
+	if err != nil {
+		return err
+	}
 	mode := c.EffectiveSecurityMode()
+	if profile == ProfileProduction {
+		if c.SecurityMode != security.SecurityModeMTLS {
+			return fmt.Errorf("production profile requires explicit security_mode=%q (got %q)", security.SecurityModeMTLS, c.SecurityMode)
+		}
+		if c.StoreBackend != StoreBackendPostgres {
+			return fmt.Errorf("production profile requires store_backend=%q (got %q)", StoreBackendPostgres, c.StoreBackend)
+		}
+	}
 	switch mode {
 	case security.SecurityModeLoopback:
 		if err := ValidateLoopbackAddr(c.ListenAddr); err != nil {
@@ -379,6 +424,27 @@ func (c ControllerConfig) Validate() error {
 	}
 	if c.NoWorkRetryDelay <= 0 {
 		return errors.New("no-work retry delay must be positive")
+	}
+	if c.SessionTimeout <= 0 {
+		return errors.New("session timeout must be positive")
+	}
+	if c.CallTimeout <= 0 {
+		return errors.New("call timeout must be positive")
+	}
+	if c.ShutdownTimeout <= 0 {
+		return errors.New("shutdown timeout must be positive")
+	}
+	if c.MaxMessageSize <= 0 {
+		return errors.New("max message size must be positive")
+	}
+	if c.MaxConcurrentStreams == 0 {
+		return errors.New("max concurrent streams must be positive")
+	}
+	if c.MaxConcurrentRequests <= 0 {
+		return errors.New("max concurrent requests must be positive")
+	}
+	if c.MaxJobs <= 0 || c.MaxTotalTasks <= 0 || c.MaxWorkers <= 0 || c.MaxSlotsPerWorker <= 0 {
+		return errors.New("resource limits (max_jobs, max_total_tasks, max_workers, max_slots_per_worker) must be positive")
 	}
 	if err := c.Lease.Validate(); err != nil {
 		return fmt.Errorf("invalid lease config: %w", err)
