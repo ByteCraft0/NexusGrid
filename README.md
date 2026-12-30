@@ -1,6 +1,6 @@
 # NexusGrid
 
-NexusGrid is a deterministic, fault-tolerant distributed computing engine built in Go, gRPC/Protobuf, PostgreSQL, React/TypeScript, and Python. It provides pull-based task scheduling, bounded retries, lease-based worker coordination, mutual TLS authentication, and operational observability.
+NexusGrid is a deterministic, fault-tolerant distributed computing engine built in Go, gRPC/Protobuf, PostgreSQL, React/TypeScript, and Python 3.14. It provides pull-based task scheduling, bounded retries, lease-based worker coordination, mutual TLS authentication, and operational observability.
 
 ## Capabilities (v1.0.0)
 
